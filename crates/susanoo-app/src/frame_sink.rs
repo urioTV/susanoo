@@ -4,7 +4,7 @@
 //! (`render::present`). A host with no surface — the libretro core
 //! (`crates/susanoo-libretro`) — installs a sink instead: every picture the
 //! engine presents is read back from the game screen's target
-//! ([`render::capture_screen_rgba`]) and handed to the sink, which decides when
+//! (`render::capture_screen_rgba`) and handed to the sink, which decides when
 //! the engine's frame thread may go on. That is how one `retro_run` becomes
 //! exactly one frame of the game, with the frontend's own pacing.
 //!

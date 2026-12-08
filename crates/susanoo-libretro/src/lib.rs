@@ -13,7 +13,7 @@
 //! (`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`) owns everything the game writes:
 //! the engine's data directory and the game's own saves point there, never
 //! into the game's folder. The system directory is read but nothing is
-//! installed from it yet (see [`preload`] for the one trusted script a
+//! installed from it yet (see `preload` for the one trusted script a
 //! frontend may name).
 //!
 //! The picture is software `XRGB8888`, one `retro_video_refresh_t` call per
