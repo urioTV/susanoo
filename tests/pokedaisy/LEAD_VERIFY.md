@@ -36,8 +36,8 @@ Checkout: `~/Projects/android/pokedaisy` (read only, nothing changed there).
 tests/pokedaisy/verify.sh     # builds /tmp/pokedaisy-fixture/PokeDaisyFixture(.zip) and runs the host checks
 ```
 
-Expect `RESULT ok` four times and `== done:` with the ZIP's sha256 (`05c869020755b45cc30f947a26dd38c675efccf9be524f1c8390f75eee147e4d`
-for the version this file was written against; a change in the fixture changes it).
+Expect `RESULT ok` six times (ZIP, runs A-E) and `== done:` with the ZIP's sha256 (`44bbf81d3221cff1b8244cccf058e81f9e4f5efbea6799f4ed10417826a09139`
+for the version this file was written against; a change in the fixture changes it, and a rebuild must not).
 
 ## 2. Install and flags (lead, on emulator-5554)
 
@@ -131,7 +131,40 @@ line is `command=0 move=1` in both when the same FIGHT and the same move are cho
 The tap's response is not instant (the panel sends the pick, the game reads it on its next frame), and a pick older than
 the menu it was made for is dropped by the channel: tap again if the menu has moved on.
 
-## 8. Failure triage
+## 8. SAVE NOW: the companion asks the game to save itself
+
+The fixture has Essentials v20+'s save routine (`Game.save`): the companion's SAVE NOW queues a `REQUEST_SAVE` on the
+channel, the preload takes it on the field and answers `0 OK` (or `-1 NOT_NOW` when the player is not on the field),
+and the app shows `SAVED` (`SUSANOO_ANSWER` → `SusanooSaveNow`), or `NOT NOW: GO TO THE MAP` for `-1`.
+
+Do it in a run whose battle is over (section 4's steps 1-4 done), so the field is free:
+
+1. Clear logcat (`adb -s emulator-5554 logcat -c`), then open the companion's **SETTINGS** and tap **SAVE NOW**. The
+   button only shows when the core exports the request symbols (`canSaveNow`), so a missing button is the gap notice of
+   section 0, not a fixture failure.
+2. Expected on screen: the notice **SAVED**. Expected in logcat:
+
+   | log line | meaning |
+   |---|---|
+   | `PKFIX: SAVE request ok bytes=<n>` | the game's own routine ran and wrote `pkfix/save.rxdata` in Susanoo's data directory |
+   | `save now: SAVED` (the app's own line) | the app read the answer `0` |
+
+   `bytes=` must be a positive number, the size of the state as the A key's save writes it (144 bytes for this run, where
+   the frame counter has the same digit count; the A key's own save still logs `OK save_write bytes=… sum=…` when it is
+   pressed).
+3. The refusal: press **X** (the menu is open, so the field is not free) and tap **SAVE NOW** again. Expected: the notice
+   **NOT NOW: GO TO THE MAP**, `save now: NOT_NOW` in logcat, and **no** new `PKFIX: SAVE request ok` line.
+4. The file must be the game's own: after the run,
+   `adb -s emulator-5554 shell run-as com.pokedaisy.app.dev find files -name save.rxdata` lists it under Susanoo's saves
+   (never inside `files/pc/games/PokeDaisyFixture/`), and the next launch starts where the save left off (`PKFIX: LOAD
+   found x=… y=… money=1100`), as section 5's A-key save does.
+
+The same path is checked on the host, without the app: `tests/pokedaisy/verify.sh`'s run E (three requests: menu → -1,
+battle → -1, field → 0, the file's state equal to the A key's reload), and `host/check_save.rb` (the routine's false and
+its failed marker off the field). What that cannot check is the panel's button, the app's notices and the core's own
+request bookkeeping.
+
+## 9. Failure triage
 
 | Symptom | Likely cause |
 |---|---|
@@ -145,14 +178,19 @@ the menu it was made for is dropped by the channel: tap again if the menu has mo
 | a tap does nothing, `pick_path=input` | the channel did not answer: check the gap notice (section 0), that the tap was on a button of the shown menu, and the run's `SusanooCompanionChannel` lines in logcat |
 | `INFO pick ignored kind=… menu=…` | the host sent a pick for another menu (a stale tap): tap again on the menu that is up |
 | `FAIL reload` | the save's file was not read back: check `System.data_directory` in logcat (`save_write dir=`) |
+| SAVE NOW says `THIS GAME CAN'T SAVE FROM HERE` | the answer was `-2 UNSUPPORTED`: the running game has no `Game.save`/`pbSave`; this fixture always has one, so the core reached another game |
+| SAVE NOW says `THE SAVE FAILED` | the answer was `-3 FAILED`: `Game.save` raised or found no field scene; logcat has `PKFIX: SAVE request failed …` |
+| SAVE NOW says `NOT NOW: GO TO THE MAP`, no `save now: SAVED` | the field is not free (menu, battle, message) or the game never took the request (10 s: the core expires it) |
 | A gap notice | companion not in this build (section 0): the rest of the game is still a valid check |
 
-## 9. Not checked (by the agent, on purpose or by limit)
+## 10. Not checked (by the agent, on purpose or by limit)
 
 - Nothing on an emulator or a device; no adb call; no install; no app run; no Susanoo engine run.
 - The engine's own behaviour of the fixture's calls (`Bitmap#get_pixel` values, `blt`, `Audio.bgm_play` on a SoundFont,
   `Marshal`, `System.data_directory`): the host mock is a stand-in only.
 - The Susanoo core's preload setter and the channel (`SusanooCompanionChannel`): checked only as far as the host mock
   allows (the mailbox).
+- SAVE NOW (section 8): the host run checks the game's side with a stand-in channel and PokeDaisy's real preload; the
+  panel's button, the core's request ids and expiry, and the app's notices were not run.
 - The Ruby 3.1 runtime of the engine: the scripts were compiled by Ruby 3.4 only.
 - The PokeDaisy app's import UI and the Library card: read from the code, not run.

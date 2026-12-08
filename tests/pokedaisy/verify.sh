@@ -2,8 +2,9 @@
 # Host-only checks of the PokeDaisy fixture. Builds it, checks the ZIP's structure and its determinism, compiles the
 # scripts, then runs the scene on the host against a stand-in for RGSS (host/rgss_mock.rb): a run with PokeDaisy's
 # companion preload (its snapshots checked), a second run on the same save folder (the reload across runs), a run on a
-# fresh folder, and a run whose battle is driven by the companion's picks (host/channel_stub.rb stands in for the core's
-# SusanooCompanionChannel). No device, no emulator, no adb, no app: the engine is not run here.
+# fresh folder, a run whose battle is driven by the companion's picks, and a run whose companion asks the game to save
+# itself (SAVE NOW, the channel's requests: host/channel_stub.rb stands in for the core's SusanooCompanionChannel).
+# No device, no emulator, no adb, no app: the engine is not run here.
 #
 #   tests/pokedaisy/verify.sh
 #   POKEDAISY_PRELOAD=/path/to/pokedaisy_companion.rb tests/pokedaisy/verify.sh   (default: the PokeDaisy checkout's)
@@ -61,6 +62,9 @@ GAME="$WORK/game/PokeDaisyFixture"
 echo "== scripts (packaged bytes = sources, compile)"
 nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/check_scripts.rb" "$HERE" "$GAME"
 
+echo "== the game's own save routine (Game.save, the one a SAVE NOW request calls)"
+nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/check_save.rb" "$HERE" "$WORK/data-save"
+
 echo "== host run A: fresh save folder, with PokeDaisy's companion preload"
 DATA_A="$WORK/data-a"
 LOG_A="$WORK/run-a.log"; SNAP_A="$WORK/run-a.ndjson"
@@ -95,6 +99,24 @@ if [ -f "$PRELOAD" ]; then
     --snapshots "$SNAP_D" --picks channel --channel-log "$CHAN_D"
 else
   echo "skip the picks run: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
+fi
+
+if [ -f "$PRELOAD" ]; then
+  echo "== host run E: the companion asks the game to save itself (SAVE NOW)"
+  DATA_E="$WORK/data-e"; LOG_E="$WORK/run-e.log"
+  REQ_E="$WORK/run-e.requests.ndjson"
+  FIXTURE_CHANNEL_PICKS=0 FIXTURE_REQUEST_LOG="$REQ_E" \
+    nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$DATA_E" "$WORK/run-e.snapshots.ndjson" \
+      "$PRELOAD" input "$HERE/host/channel_stub.rb" > "$LOG_E" 2>&1 || { cat "$LOG_E"; echo "FAIL run E exited non-zero"; exit 1; }
+  nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_E" --expect-load none \
+    --requests "$REQ_E"
+  if [ -s "$DATA_E/pkfix/save.rxdata" ]; then
+    echo "ok   requests: the save file is on disk ($(stat -c%s "$DATA_E/pkfix/save.rxdata") bytes, $DATA_E/pkfix/save.rxdata)"
+  else
+    echo "FAIL requests: no save file under the data folder"; exit 1
+  fi
+else
+  echo "skip the request run: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
 fi
 
 echo "== done: fixture at $OUT (ZIP $OUT.zip, sha256 $sha_zip)"

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Checks one host run of the fixture (host/run.rb): its PKFIX markers and, when given, the companion's snapshots.
+"""Checks one host run of the fixture (host/run.rb): its PKFIX markers and, when given, the companion's snapshots and
+requests.
 
 usage: check_run.py LOG --expect-load {none,found} [--reload-from OTHER_LOG] [--snapshots NDJSON]
-                        [--picks {none,channel}] [--channel-log NDJSON]
+                        [--picks {none,channel}] [--channel-log NDJSON] [--requests NDJSON]
 Exit 0 when every check passes; each check is printed as ok/FAIL.
 """
 import argparse
@@ -50,6 +51,7 @@ def main() -> int:
     ap.add_argument("--snapshots")
     ap.add_argument("--picks", choices=["none", "channel"], default="none")
     ap.add_argument("--channel-log")
+    ap.add_argument("--requests")
     args = ap.parse_args()
 
     lines = open(args.log, encoding="utf-8").read().splitlines()
@@ -166,6 +168,44 @@ def main() -> int:
               bool(battles) and len(battles[0].get("player", [])) == 1 and len(battles[0].get("foes", [])) == 1
               and battles[0]["foes"][0]["species"] == "Mossling")
         check("companion: money after the battle prize", any(d.get("trainer", {}).get("money") == 1100 for d in data))
+
+    if args.requests:
+        events = [json.loads(l) for l in open(args.requests, encoding="utf-8") if l.strip()]
+        asked = [e for e in events if e["event"] == "request"]
+        answers = [e for e in events if e["event"] == "answer"]
+        refused = [e for e in events if e["event"] == "answer_refused"]
+        check("requests: the host queued three SAVE requests where it meant to",
+              [e["request"] for e in asked] == [1, 1, 1]
+              and [e["state"] for e in asked] == ["menu open", "in battle", "on the field"],
+              str([(e["frame"], e["state"]) for e in asked]))
+        check("requests: each was answered once, for the id it was taken with",
+              len(answers) == 3 and not refused,
+              f"{len(answers)} answers, {len(refused)} refused")
+        codes = {e["state"]: e["code"] for e in answers}
+        check("requests: the menu (not free): -1 NOT_NOW", codes.get("menu open") == -1, str(codes))
+        check("requests: the battle (not free): -1 NOT_NOW", codes.get("in battle") == -1, str(codes))
+        check("requests: the field (free): 0 OK", codes.get("on the field") == 0, str(codes))
+        check("requests: nothing was written by a refused request",
+              all(not e["save"] for e in answers if e["code"] != 0),
+              str([(e["state"], [f.get("file") for f in e["save"]]) for e in answers if e["code"] != 0]))
+        saved = next((e["save"] for e in answers if e["code"] == 0), [])
+        files = [f.get("file") for f in saved]
+        check("requests: the answered save wrote the fixture's one save file",
+              files == ["pkfix/save.rxdata"], str(files))
+        answer_marker = next((l for l in pk if l.startswith("PKFIX: SAVE request")), "")
+        m = re.match(r"PKFIX: SAVE request ok bytes=(\d+)$", answer_marker)
+        check("requests: the game's own routine ran and said it saved", m is not None, answer_marker)
+        check("requests: the file the routine wrote is the one the answer found",
+              m is not None and bool(saved) and int(m.group(1)) == saved[0]["bytes"],
+              f"marker={m.group(1) if m else None} file={saved[0]['bytes'] if saved else None}")
+        state = saved[0].get("state", {}) if saved else {}
+        reload_line = next((l for l in pk if l.startswith("PKFIX: OK reload")), "")
+        r = re.search(r"x=(\d+) y=(\d+) money=(\d+) party=([\w,]+)", reload_line)
+        check("requests: it holds the field's state (the A key's reload writes the same)",
+              bool(r) and (state.get("x"), state.get("y"), state.get("money")) == tuple(int(g) for g in r.groups()[:3])
+              and state.get("party") == r.group(4).split(","),
+              f"request={(state.get('x'), state.get('y'), state.get('money'), state.get('party'))} "
+              f"reload={r.groups()[:3] + (r.group(4).split(','),) if r else None}")
 
     if failures:
         print(f"RESULT FAIL {len(failures)}: {', '.join(failures)}")

@@ -389,6 +389,14 @@ they opt in, so the mailbox stays their transport until a build opts in.
 - **Not run in a game.** The Ruby side is checked against stubs of the variants'
   objects; the Rust side in a real VM and against the committed fixtures. No
   Essentials or PokeDaisy game was run.
+- **Requests, game side: host only so far.** `tests/pokedaisy` is the fixture that
+  answers a SAVE: it has Essentials v20+'s `Game.save` (writing its own save under
+  `System.data_directory`), and `tests/pokedaisy/verify.sh` drives the request path
+  on the host with PokeDaisy's real preload and a stand-in channel — `-1 NOT_NOW`
+  with the menu open and in a battle, `0 OK` on the field, the routine's marker,
+  and the file the answer found. Not run: the app's SAVE NOW button and notices, the
+  core's ids and expiry (`companion_request_abi.rs` covers those in Rust), and a
+  real Essentials game (which the fixture stands in for).
 - **Variant stubs are not the games.** `variants.rb` stubs the methods the preload
   calls on each engine's objects (the names come from the preload's own code). A
   mismatch with a real game's method names would show as a missing field (guarded

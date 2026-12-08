@@ -453,3 +453,53 @@ class PokeBattle_Scene
     nil
   end
 end
+
+# ---- the game's own save (Essentials v20+ has `Game.save`) -----------------------------------------------------------
+# A companion "SAVE NOW" request is answered by the game's own routine, so an Essentials-like game has one. The fixture's
+# is one writer for the file the A key already wrote: [FixtureSave] is the code path both use, and the scene's field state
+# is what it saves (the scene is `$scene`, as in a real game).
+module FixtureSave
+  SUBDIR = "pkfix"
+  FILE = "save.rxdata"
+
+  module_function
+
+  # The save file, in Susanoo's data directory (never in the game's folder), with its folder made if it is missing.
+  def path
+    dir = File.join(System.data_directory, SUBDIR)
+    Dir.mkdir(dir) unless File.directory?(dir)
+    File.join(dir, FILE)
+  end
+
+  # Writes one state and returns the bytes, so a caller can compare them with the file.
+  def write(state)
+    bytes = Marshal.dump(state)
+    File.open(path, "wb") { |f| f.write(bytes) }
+    bytes
+  end
+
+  def read
+    Marshal.load(File.open(path, "rb") { |f| f.read })
+  end
+end
+
+module Game
+  module_function
+
+  # Essentials v20 and up save with `Game.save`; the preload's request calls it and gives its result as the answer (0 OK
+  # for true, -3 FAILED for anything else). Off the field there is no scene to read, so it refuses instead of writing a
+  # half state; a raise is logged and answered the same way.
+  def save
+    scene = $scene
+    unless defined?(Scene_Map) && scene.is_a?(Scene_Map) && scene.respond_to?(:state)
+      System.puts("PKFIX: SAVE request failed: not on the field")
+      return false
+    end
+    bytes = FixtureSave.write(scene.state)
+    System.puts("PKFIX: SAVE request ok bytes=#{bytes.bytesize}")
+    true
+  rescue Exception => e
+    System.puts("PKFIX: SAVE request failed #{e.class}: #{e.message}")
+    false
+  end
+end

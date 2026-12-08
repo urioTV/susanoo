@@ -183,9 +183,7 @@ class Scene_Map
   end
 
   def save_path
-    dir = File.join(System.data_directory, "pkfix")
-    Dir.mkdir(dir) unless File.directory?(dir)
-    File.join(dir, "save.rxdata")
+    FixtureSave.path
   end
 
   def state
@@ -193,7 +191,8 @@ class Scene_Map
       "party" => $Trainer.party.map(&:name), "bag" => $PokemonBag.pockets }
   end
 
-  # Writes the state under System.data_directory, then reads it back and puts it in place: the reload is the file's.
+  # Writes the state under System.data_directory (through FixtureSave, the same writer as the game's own `Game.save`),
+  # then reads it back and puts it in place: the reload is the file's.
   def save_and_reload
     path = save_path
     begin
@@ -202,14 +201,13 @@ class Scene_Map
       System.puts("PKFIX: INFO se not played #{e.class}: #{e.message}")
     end
     before = state
-    bytes = Marshal.dump(before)
-    File.open(path, "wb") { |f| f.write(bytes) }
+    bytes = FixtureSave.write(before)
     written = File.binread(path) == bytes
     check("save_write", written, "bytes=#{bytes.bytesize} sum=#{bytes.bytes.sum % 65_536} dir=#{System.data_directory}")
     @x = 0
     @y = 0
     $Trainer.money = 0
-    back = Marshal.load(File.open(path, "rb") { |f| f.read })
+    back = FixtureSave.read
     @x = back["x"]
     @y = back["y"]
     $Trainer.money = back["money"]
@@ -222,7 +220,7 @@ class Scene_Map
   def load_previous
     path = save_path
     if File.file?(path)
-      back = Marshal.load(File.open(path, "rb") { |f| f.read })
+      back = FixtureSave.read
       @x = back["x"]
       @y = back["y"]
       $Trainer.money = back["money"]
