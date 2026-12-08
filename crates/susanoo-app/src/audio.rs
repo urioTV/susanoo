@@ -237,112 +237,19 @@ fn load(source: &soundfont::Source) -> Option<Arc<decode::SoundFont>> {
     }
 }
 
-/// The bank's bytes: a file, or the APK asset on Android.
-fn read(source: &soundfont::Source) -> Result<Vec<u8>, String> {
+/// Borrows the embedded bank directly on Android, or reads a configured file.
+fn read(source: &soundfont::Source) -> Result<std::borrow::Cow<'static, [u8]>, String> {
     #[cfg(target_os = "android")]
-    if let soundfont::Source::Bundled(asset) = source {
-        return read_asset(asset);
+    if matches!(source, soundfont::Source::Bundled(_)) {
+        return Ok(std::borrow::Cow::Borrowed(include_bytes!(env!(
+            "SUSANOO_SOUNDFONT",
+            "Build the Android engine in the Nix devshell with SUSANOO_SOUNDFONT set"
+        ))));
     }
     let path = source.path();
-    std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))
-}
-
-/// Reads an APK asset through the NDK's `AAssetManager`, which is the only
-/// way to reach one. The whole file is wanted: rustysynth takes a byte stream,
-/// not a path.
-///
-/// The Java context comes from `ndk_context`, which the android-activity entry
-/// initialises. Until that entry is in place `ndk_context` panics; that is
-/// caught here and reported as an error, so MIDI stays silent instead of the
-/// process aborting.
-#[cfg(target_os = "android")]
-fn read_asset(asset: &std::path::Path) -> Result<Vec<u8>, String> {
-    use std::ffi::CString;
-
-    use jni::objects::JObject;
-    use jni::strings::JNIString;
-
-    /// Big enough to keep the call count low without a large stack frame.
-    const CHUNK: usize = 128 * 1024;
-    /// `AASSET_MODE_STREAMING`: sequential reads.
-    const AASSET_MODE_STREAMING: c_int = 2;
-
-    #[link(name = "android")]
-    unsafe extern "C" {
-        fn AAssetManager_fromJava(env: *mut c_void, asset_manager: *mut c_void) -> *mut c_void;
-        fn AAssetManager_open(
-            manager: *mut c_void,
-            filename: *const c_char,
-            mode: c_int,
-        ) -> *mut c_void;
-        fn AAsset_getLength64(asset: *mut c_void) -> i64;
-        fn AAsset_read(asset: *mut c_void, buffer: *mut c_void, count: usize) -> c_int;
-        fn AAsset_close(asset: *mut c_void);
-    }
-
-    let name = CString::new(asset.to_string_lossy().as_bytes())
-        .map_err(|_| format!("bad asset name: {}", asset.display()))?;
-    let context = std::panic::catch_unwind(ndk_context::android_context).map_err(|_| {
-        log("audio: reading the APK asset needs the android-activity entry");
-        format!("asset {}: no Android context", asset.display())
-    })?;
-    // SAFETY: the context is the process's JavaVM and activity, as
-    // ndk_context documents; they stay valid for the process lifetime.
-    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
-    let activity = context.context();
-    let found = vm
-        .attach_current_thread(|env| -> jni::errors::Result<Option<Vec<u8>>> {
-            // SAFETY: the activity is a live local reference for this scope.
-            let activity = unsafe { JObject::from_raw(env, activity.cast()) };
-            let manager = env
-                .call_method(
-                    &activity,
-                    JNIString::new("getAssets"),
-                    jni::jni_sig!("()Landroid/content/res/AssetManager;"),
-                    &[],
-                )?
-                .l()?;
-            // SAFETY: `env` and the manager are valid for the call; the
-            // manager reference lives until the end of this closure, which
-            // is as long as the returned AAssetManager is used.
-            let manager =
-                unsafe { AAssetManager_fromJava(env.get_raw().cast(), manager.into_raw().cast()) };
-            if manager.is_null() {
-                return Ok(None);
-            }
-            // SAFETY: `manager` and `name` are valid; a null result is handled.
-            let handle =
-                unsafe { AAssetManager_open(manager, name.as_ptr(), AASSET_MODE_STREAMING) };
-            if handle.is_null() {
-                return Ok(None);
-            }
-            // SAFETY: `handle` is open until the AAsset_close below.
-            let length = unsafe { AAsset_getLength64(handle) };
-            let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-            let mut chunk = vec![0u8; CHUNK];
-            loop {
-                // SAFETY: `chunk` has CHUNK writable bytes; `handle` is open.
-                let read = unsafe { AAsset_read(handle, chunk.as_mut_ptr().cast(), chunk.len()) };
-                let Ok(read) = usize::try_from(read) else {
-                    break; // negative: a read error
-                };
-                if read == 0 {
-                    break;
-                }
-                bytes.extend_from_slice(&chunk[..read]);
-            }
-            // SAFETY: closing the handle opened above.
-            unsafe { AAsset_close(handle) };
-            Ok(Some(bytes))
-        })
-        .map_err(|err| format!("asset {}: JNI: {err}", asset.display()))?;
-    let Some(bytes) = found else {
-        return Err(format!("asset {}: not found", asset.display()));
-    };
-    if bytes.is_empty() {
-        return Err(format!("asset {} is empty", asset.display()));
-    }
-    Ok(bytes)
+    std::fs::read(path)
+        .map(std::borrow::Cow::Owned)
+        .map_err(|err| format!("{}: {err}", path.display()))
 }
 
 fn midi() -> MidiSettings {

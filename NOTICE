@@ -20,7 +20,7 @@ files that need them.
 |---|---|---|
 | **Terminus** font | `android/compose/app/src/main/res/font`, licence in `res/raw/terminus_license.txt` | SIL Open Font License 1.1 |
 | **Liberation Sans**, **WenQuanYi Micro Hei** | `runtime/fonts`, see its `README.md` and `LICENSE.OFL-1.1.txt` | OFL-1.1 / Apache-2.0 |
-| **GeneralUser GS 2.0.3** SoundFont | packed into the APK at build time from `SUSANOO_SOUNDFONT`; licence in `crates/susanoo-app/assets/soundfonts/LICENSE-GeneralUser-GS.txt` | GeneralUser GS License v2.0 (redistribution allowed) |
+| **GeneralUser GS 2.0.3** SoundFont | embedded in the Android engine binary at build time from `SUSANOO_SOUNDFONT`; licence in `crates/susanoo-app/assets/soundfonts/LICENSE-GeneralUser-GS.txt` | GeneralUser GS License v2.0 (redistribution allowed) |
 
 ## Not included, by design
 

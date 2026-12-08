@@ -12,8 +12,8 @@
 # Kotlin/Compose shell.
 #
 # What is packed for the engine: lib/<abi>/libsusanoo.so (including the
-# Ruby VM and the EngineBridge JNI symbols), the SoundFont in
-# assets/soundfonts, and the Kotlin/Compose classes. No javac/d8/
+# Ruby VM, the default SoundFont and the EngineBridge JNI symbols), the
+# SoundFont licence, and the Kotlin/Compose classes. No javac/d8/
 # aapt2 step of our own: Gradle packages it.
 #
 # Environment (all read, none guessed):
@@ -153,7 +153,6 @@ rust_triple() {
 
 rm -rf "$OUT/lib" "$OUT/assets"
 mkdir -p "$OUT/lib" "$OUT/assets/soundfonts"
-cp "$SUSANOO_SOUNDFONT" "$OUT/assets/soundfonts/GeneralUser-GS.sf2"
 cp "$SOUNDFONT_LICENCE" "$OUT/assets/soundfonts/"
 
 READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -299,11 +298,16 @@ done
 if grep -Eq '^lib/[^/]+/(libruby[^/]*\.so[^/]*|libc\+\+_shared\.so)$' <<<"$libs"; then
   fail "the APK contains an unexpected companion library for the engine"
 fi
-grep -q '^assets/soundfonts/GeneralUser-GS.sf2$' <<<"$(python3 -c '
+assets="$(python3 -c '
 import sys, zipfile
 
 print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))
-' "$APK")" || fail "the APK has no SoundFont"
+' "$APK")"
+grep -Fxq 'assets/soundfonts/LICENSE-GeneralUser-GS.txt' <<<"$assets" ||
+  fail "the APK has no SoundFont licence"
+if grep -Fxq 'assets/soundfonts/GeneralUser-GS.sf2' <<<"$assets"; then
+  fail "the SoundFont is embedded in the engine; do not package a separate asset"
+fi
 echo "    native: $(tr '\n' ' ' <<<"$libs")"
 printf '    sha256 %s\n' "$(sha256sum "$APK" | cut -d' ' -f1)"
 

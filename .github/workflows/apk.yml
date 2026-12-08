@@ -194,7 +194,7 @@ jobs:
             echo "### The engine on its own"
             echo
             echo "For apps that embed Susanoo: \`susanoo-engine-$VERSION-android.zip\` holds the native"
-            echo "engine for both ABIs (one library per ABI with built-in Ruby), the SoundFont, the"
+            echo "engine for both ABIs (one library per ABI with built-in Ruby and SoundFont), the"
             echo "Kotlin JNI bridge and integration notes. For crash logs, use the unstripped libraries"
             echo "in \`susanoo-engine-$VERSION-symbols.zip\`. Not a stable API before 1.0."
           } >>notes.md

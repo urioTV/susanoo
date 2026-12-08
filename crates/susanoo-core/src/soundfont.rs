@@ -11,10 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where the bundled bank lives inside the APK's assets. It is read with a
-/// relative path through the NDK asset manager (`susanoo-app`'s audio.rs).
+/// The name shown for the bank embedded in the Android engine binary.
 #[cfg(target_os = "android")]
-const BUNDLED_ASSET: &str = "soundfonts/GeneralUser-GS.sf2";
+const BUNDLED_NAME: &str = "GeneralUser-GS.sf2";
 
 /// The usual system locations for the bank on the desktop, tried in order
 /// after the run-time and build-time `SUSANOO_SOUNDFONT` overrides.
@@ -31,12 +30,12 @@ const SYSTEM_SOUNDFONTS: &[&str] = &[
 pub enum Source {
     /// The bank the player named in Settings → Audio.
     Custom(PathBuf),
-    /// The bank Susanoo ships: a file on the desktop, an APK asset on Android.
+    /// The default bank: a file on desktop, embedded in the library on Android.
     Bundled(PathBuf),
 }
 
 impl Source {
-    /// What to read: a `.sf2` file, or an asset name on Android.
+    /// The `.sf2` file path, or the embedded bank's display name on Android.
     pub fn path(&self) -> &Path {
         match self {
             Self::Custom(path) | Self::Bundled(path) => path,
@@ -81,8 +80,7 @@ pub fn resolve(custom: Option<&Path>) -> Option<Source> {
 /// The bundled bank, if this platform has one.
 #[cfg(target_os = "android")]
 pub fn bundled() -> Option<PathBuf> {
-    // Always in the APK: android/build-apk.sh refuses to build without it.
-    Some(PathBuf::from(BUNDLED_ASSET))
+    Some(PathBuf::from(BUNDLED_NAME))
 }
 
 /// The bundled bank, if this platform has one.

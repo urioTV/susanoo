@@ -18,6 +18,7 @@ engine, no `libmkxp-z.so`, no `dlopen` and no C ABI.
 | Second screen (`Presentation`) | `android/compose/app/src/main/kotlin/dev/susanoo/app/display/` | Shared pixel theme; launcher and boot backdrop, then `GamePanelControls` with shared input, the optional pad and the game's own data (party, bag, dex, money, badges, map) |
 | The engine library: `libsusanoo.so` | `crates/susanoo-app` (JNI session in `engine_jni.rs`, presenting into `main_surface.rs`) and the crates below | Rust, loaded by `GameActivity` through `EngineBridge` |
 | Ruby | `runtime/ruby-android` (CRuby fork, cross-built per ABI) | linked statically into `libsusanoo.so` on Android; the Linux harness uses host Ruby |
+| MIDI SoundFont | GeneralUser GS from `SUSANOO_SOUNDFONT` | embedded in `libsusanoo.so` on Android; the Linux harness uses a file |
 | Fonts | `runtime/fonts` | Liberation Sans and WenQuanYi Micro Hei, bundled (licence notices: see `NOTICE` and `runtime/fonts/README.md`) |
 | Developer harness | `crates/susanoo-app/examples/run_engine.rs`, `tests/runner/`, `tests/rbsurface/` | headless on the host, no window, no display server; **developer-only, not a product** |
 | Other platforms (desktop, iOS, web, …) | — | **not supported**. No desktop application, window toolkit or CLI exists in the tree |

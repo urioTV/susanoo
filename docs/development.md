@@ -188,7 +188,7 @@ of them are linked into the code, they are aggregated with it.
 
 | Data | Licence | Where |
 |---|---|---|
-| GeneralUser GS 2.0.3 SoundFont (`GeneralUser-GS.sf2`, 30.8 MiB) | GeneralUser GS License v2.0 — free to use in your software projects, redistribution allowed | `crates/susanoo-app/assets/soundfonts/LICENSE-GeneralUser-GS.txt`; packed into the APK as `assets/soundfonts/`, never committed to git |
+| GeneralUser GS 2.0.3 SoundFont (`GeneralUser-GS.sf2`, 30.8 MiB) | GeneralUser GS License v2.0 — free to use in your software projects, redistribution allowed | `crates/susanoo-app/assets/soundfonts/LICENSE-GeneralUser-GS.txt`; embedded in Android `libsusanoo.so`; only the licence is an APK asset. The bank is never committed to git |
 | Liberation Sans (OFL-1.1), WenQuanYi Micro Hei (Apache-2.0) | as their README says | `runtime/fonts/README.md` and `runtime/fonts/LICENSE.OFL-1.1.txt` |
 
 The SoundFont comes from `nixpkgs` (`soundfont-generaluser-gs`) and reaches the

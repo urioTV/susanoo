@@ -4,9 +4,9 @@
 //! `SurfaceView` and the input — and reaches the engine through
 //! `dev.susanoo.app.engine.EngineBridge` and nothing else:
 //!
-//! * `EngineBridge.nativeCreate` binds the process to Android — `ndk_context` (the
-//!   bundled SoundFont asset), `$HOME`/`$XDG_DATA_HOME` (the same saves and
-//!   settings the launcher uses) — and answers a session handle.
+//! * `EngineBridge.nativeCreate` binds `$HOME`/`$XDG_DATA_HOME` to Android app
+//!   storage (the same saves and settings the launcher uses) and answers a
+//!   session handle.
 //! * the start prepares the launch (`susanoo_core::engine::prepare`: the game's
 //!   own `saves/<name>-<hash>` directory and a `susanoo-engine.json` in the
 //!   app's `runs/`), then runs the engine's own start-up and event loop on a
@@ -1012,15 +1012,15 @@ mod binding {
         Ok(text.mutf8_chars(env)?.to_string())
     }
 
-    /// The application context, kept alive for the process (`ndk_context` and
-    /// the engine's own asset and storage code read it).
+    /// The application context, kept alive for the process (used by cpal's Android
+    /// audio backend through `ndk_context`).
     static CONTEXT: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 
     /// Binds the process to the activity's `Context`.
     ///
     /// This is what makes the rest of the host work in a process no
-    /// `android-activity` entry has initialised: `ndk_context` (the bundled
-    /// SoundFont asset) and `$HOME`/`$XDG_DATA_HOME` (the same saves and settings
+    /// `android-activity` entry has initialised: `ndk_context` (Android audio)
+    /// and `$HOME`/`$XDG_DATA_HOME` (the same saves and settings
     /// as the launcher).
     fn bind_context(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<()> {
         if CONTEXT

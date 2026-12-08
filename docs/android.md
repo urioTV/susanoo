@@ -441,14 +441,11 @@ is how audio is checked on the emulator, whose audio HAL has no real output.
 The player's music and effect volumes and the SoundFont live in Susanoo's
 settings; nothing is written to the game folder.
 
-MIDI needs a General MIDI bank, so one ships inside the APK
-(`assets/soundfonts/GeneralUser-GS.sf2`, packed by
-`android/compose/build-apk.sh` from
-the devshell's `SUSANOO_SOUNDFONT`) and is the default in Settings → Audio. It
-is read once at startup from the APK's assets through the NDK's
-`AAssetManager` (`audio.rs`), parsed by rustysynth and
-logged as `audio: soundfont <name> (bundled), N presets`. On the desktop the
-same bank is the devshell's system file
+MIDI needs a General MIDI bank. On Android, the build embeds GeneralUser GS
+from the devshell's `SUSANOO_SOUNDFONT` in each `libsusanoo.so`. At startup
+rustysynth parses it directly from the binary (`audio.rs`) and logs
+`audio: soundfont <name> (bundled), N presets`. No `.sf2` asset is needed.
+On the desktop the same bank is the devshell's system file
 (`/run/current-system/sw/share/soundfonts/GeneralUser-GS.sf2` first, then the
 usual `/usr/share/soundfonts`). A file named in
 Settings → Audio wins over it; clearing the field returns to the bundled bank.
@@ -1261,8 +1258,8 @@ The application is built by `android/dev/install.sh` ->
 Ruby for the target ABI (the mkxp-z fork, `runtime/ruby-android/build.sh`,
 built when missing), builds `libsusanoo.so` with `cargo ndk` for each ABI
 passing the target's own `RBCONFIG_target_os` read from that target's
-`rbconfig.rb`, links Ruby statically, stages `libsusanoo.so` and the SoundFont,
-and lets Gradle package and sign the APK. There is no
+`rbconfig.rb`, links Ruby statically, embeds the SoundFont, and lets Gradle
+package and sign the APK. There is no
 `aapt2`/`javac`/`d8` step of ours: the Compose launcher and the engine host
 are Kotlin, and the retired NativeActivity shell is gone.
 
@@ -1282,10 +1279,10 @@ without optimisations. The project-local debug keystore (not tracked) keeps
 in-place updates; use an explicit release signing configuration for
 distribution and do not replace a device's installed key.
 
-The APK carries the bundled General MIDI bank (~31 MB), taken from
-`$SUSANOO_SOUNDFONT` (the devshell sets it from nixpkgs, `soundfont-generaluser-gs`),
-because MIDI would otherwise be silent. It also carries `libsusanoo.so`
-(engine, JNI session and embedded Ruby). The build checks that the library
+Each APK ABI carries `libsusanoo.so` (engine, JNI session, Ruby and the
+embedded General MIDI bank). `$SUSANOO_SOUNDFONT` points to the bank from
+nixpkgs (`soundfont-generaluser-gs`, ~31 MiB per library). Only the bank's
+licence is packaged as a separate asset. The build checks that the library
 exports the `EngineBridge` JNI symbols and links only public Android system
 libraries. The release engine archive uses the same binary per ABI.
 
@@ -1508,7 +1505,7 @@ entry point is panic-safe, and each may be called from any thread.
 
 | Call | Meaning |
 |---|---|
-| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context (the bundled SoundFont asset and `getFilesDir` then work), sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, and answers a session handle (`0` on failure). Ruby is already linked into the library. |
+| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context for the Android audio backend, sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, and answers a session handle (`0` on failure). Ruby is already linked into the library. |
 | `nativeStart(handle, gameDir, title): Int` | Prepares the launcher's own `GameLaunch` (`runs/<id>/susanoo-engine.json`, `saves/<name>-<hash>`) and starts the engine on the `engine-jni` thread. `0` accepted, `-1` bad handle, `-2` this session already started, `-3` the engine already ran in this process, `-4` preparation failed (pollable). |
 | `nativeStop` / `nativeDestroy` | Ask the engine to quit (async) / end the session (quits first if needed; safe twice). |
 | `nativePause` / `nativeResume` | Balanced lifecycle halt: one foreground event per background event. |

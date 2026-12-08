@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,17 +55,6 @@ fun SettingsScreen(controller: LauncherController) {
 
     // The inline gamepad section reads the same editor the EDIT PAD route uses.
     LaunchedEffect(Unit) { controller.ensureSettingsPadEditor() }
-
-    // What an empty SoundFont field means: the bank packed into Susanoo, or silence.
-    val context = LocalContext.current
-    val soundfontHint = remember(context) {
-        runCatching {
-            context.assets.open("soundfonts/GeneralUser-GS.sf2").close()
-        }.fold(
-            onSuccess = { "bundled: GeneralUser-GS.sf2" },
-            onFailure = { "none: MIDI stays silent" },
-        )
-    }
 
     Column(Modifier.fillMaxSize().testTag(LauncherTags.SETTINGS_SCREEN)) {
         Row(
@@ -217,7 +205,7 @@ fun SettingsScreen(controller: LauncherController) {
                                 controller.setSoundfont(it.trim().ifEmpty { null })
                             },
                             tag = LauncherTags.SETTING_SOUNDFONT,
-                            placeholder = soundfontHint,
+                            placeholder = "bundled: GeneralUser-GS.sf2",
                             enabled = !locked,
                             height = Touch,
                             imeAction = ImeAction.Done,

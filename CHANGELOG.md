@@ -11,6 +11,8 @@ anything.
 
 - The Android engine now embeds Ruby in `libsusanoo.so`. Host apps ship one
   engine library per ABI instead of packaging a separate `libruby.so`.
+- The default GeneralUser GS SoundFont is embedded in the Android engine, so
+  hosts also get MIDI playback without packaging a separate asset.
 
 ## [0.1.1]
 

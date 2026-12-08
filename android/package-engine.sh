@@ -5,13 +5,12 @@
 #   android/package-engine.sh <version> <symbols-dir> <output-dir>
 #
 # Run after android/compose/build-apk.sh (with SYMBOLS_DIR=<symbols-dir>): it
-# reads the stripped libraries from android/compose/out/lib and the SoundFont
-# from android/compose/out/assets, so the archives hold exactly what the APK
-# holds. Writes:
+# reads the stripped libraries from android/compose/out/lib, so the archives
+# hold the same engine binaries as the APK. Writes:
 #
 #   susanoo-engine-<version>-android.zip    jniLibs/<abi>/libsusanoo.so with
-#       built-in Ruby, assets/soundfonts (GeneralUser GS and its licence),
-#       the JNI bridge's Kotlin source, README, LICENSE and NOTICE
+#       built-in Ruby and GeneralUser GS, the JNI bridge's Kotlin source,
+#       README, LICENSE, NOTICE and the SoundFont licence
 #   susanoo-engine-<version>-symbols.zip    the same engine libraries unstripped
 set -euo pipefail
 
@@ -51,7 +50,7 @@ out="$(cd "$out" && pwd)"
 
 name="susanoo-engine-$version-android"
 pkg="$work/$name"
-mkdir -p "$pkg/jniLibs" "$pkg/assets/soundfonts" "$pkg/kotlin/dev/susanoo/app/engine"
+mkdir -p "$pkg/jniLibs" "$pkg/kotlin/dev/susanoo/app/engine"
 abis=""
 for dir in "$built"/lib/*/; do
   abi="$(basename "$dir")"
@@ -61,7 +60,7 @@ for dir in "$built"/lib/*/; do
   abis="$abis $abi"
 done
 [ -n "$abis" ] || fail "no ABI in $built/lib"
-cp "$built"/assets/soundfonts/* "$pkg/assets/soundfonts/"
+cp "$built/assets/soundfonts/LICENSE-GeneralUser-GS.txt" "$pkg/"
 cp "$ROOT/engine/kotlin/dev/susanoo/app/engine/EngineBridge.kt" "$pkg/kotlin/dev/susanoo/app/engine/"
 sed "s/@VERSION@/$version/g" "$ROOT/engine/PACKAGE.md" >"$pkg/README.md"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$pkg/"

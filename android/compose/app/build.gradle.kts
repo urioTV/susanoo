@@ -42,8 +42,8 @@ android {
             // The launcher icon and app_name live in this module now (moved
             // from the retired NativeActivity shell): one icon, one app.
             res.srcDirs("src/main/res")
-            // The SoundFont the engine loads, staged by android/compose/
-            // build-apk.sh (the smoke build leaves the directory empty).
+            // Notices for embedded assets, staged by build-apk.sh (empty
+            // for a smoke build). The SoundFont itself is in libsusanoo.so.
             assets.srcDirs(
                 project.findProperty("susanoo.assetsDir") as String? ?: "../../out/assets",
             )
