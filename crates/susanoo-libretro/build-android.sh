@@ -83,6 +83,7 @@ VRETRO="$VRETRO susanoo_libretro_set_data_dir"
 # The companion channel's C ABI (crates/susanoo-app/include/susanoo_companion.h),
 # exported from this library because it is the one the app loads.
 VRETRO="$VRETRO susanoo_companion_protocol susanoo_companion_read susanoo_companion_submit"
+VRETRO="$VRETRO susanoo_companion_request susanoo_companion_request_result"
 
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)

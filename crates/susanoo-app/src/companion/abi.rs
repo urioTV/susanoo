@@ -1,7 +1,7 @@
 //! The host's side of the PokeDaisy channel: a small C-ABI over the same
 //! [`channel::Channel`] the game's Ruby uses (`channel_ruby.rs`).
 //!
-//! Three calls, all from any thread, none calling Ruby, none unwinding into the
+//! Five calls, all from any thread, none calling Ruby, none unwinding into the
 //! caller (each body runs under `catch_unwind` and a panic returns [`PANIC`]):
 //!
 //! - [`susanoo_companion_protocol`]: the protocol version.
@@ -10,6 +10,10 @@
 //!   two can never belong to different snapshots.
 //! - [`susanoo_companion_submit`]: a pick, naming the token of the snapshot it
 //!   answers.
+//! - [`susanoo_companion_request`]: queues one typed request to the game ("save
+//!   yourself", `request.rs`) and returns its id.
+//! - [`susanoo_companion_request_result`]: whether that request is still pending,
+//!   and the game's own answer code once it is not.
 //!
 //! The Ruby side is the only producer; there is no game-side C export, because the
 //! game runs in the same Magnus VM. The header is
@@ -23,6 +27,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 use super::channel::{self, Action, Kind, Pick, Refusal, Snapshot};
+use super::request;
 
 /// `susanoo_companion_read`: a snapshot was copied into the caller's buffer.
 pub const READ_COPIED: i32 = 0;
@@ -40,6 +45,24 @@ pub const BAD_CODE: i32 = -3;
 pub const PANIC: i32 = -100;
 /// `susanoo_companion_submit`: the pick was accepted (it waits for the game).
 pub const SUBMIT_ACCEPTED: i32 = 0;
+
+/// The one request kind so far (`SUSANOO_COMPANION_REQUEST_SAVE`): the game saves
+/// through its own save routine.
+pub const REQUEST_SAVE: u32 = request::SAVE;
+/// `susanoo_companion_request`: the request was queued; `*out_id` is its id.
+pub const REQUEST_ACCEPTED: i32 = 0;
+/// `susanoo_companion_request`: another request is queued or taken, unanswered.
+pub const REQUEST_BUSY: i32 = -40;
+/// `susanoo_companion_request_result`: the id is not the latest request (a newer
+/// one replaced it, or a new run began).
+pub const REQUEST_UNKNOWN: i32 = -41;
+/// `susanoo_companion_request`: the game never took a request this run, so its
+/// preload has no request support.
+pub const REQUEST_NO_GAME: i32 = -42;
+/// `susanoo_companion_request_result`: queued, or taken and not yet answered.
+pub const REQUEST_PENDING: i32 = 1;
+/// `susanoo_companion_request_result`: answered; `*out_code` holds the code.
+pub const REQUEST_ANSWERED: i32 = 0;
 
 /// The snapshot a read copied, and the context it was published under. Written
 /// by `susanoo_companion_read` together with the JSON.
@@ -171,6 +194,78 @@ pub unsafe extern "C" fn susanoo_companion_submit(pick: *const SusanooCompanionP
         match channel::shared().submit(&pick, Instant::now()) {
             Ok(()) => SUBMIT_ACCEPTED,
             Err(refusal) => refusal_code(refusal),
+        }
+    })
+}
+
+/// Queues one typed request for the game — today only [`REQUEST_SAVE`], "save
+/// yourself through your own routine" — and writes its non-zero id to `out_id`.
+/// The game's preload takes it with `SusanooCompanionChannel.take_request` on the
+/// game thread and answers with `answer_request`; the answer is read with
+/// [`susanoo_companion_request_result`].
+///
+/// Returns [`REQUEST_ACCEPTED`] (`*out_id` written), [`BAD_ARGUMENT`] (a null
+/// `out_id`), [`BAD_CODE`] (a request code this protocol does not have),
+/// [`REQUEST_BUSY`] (the last request is queued or taken and unanswered),
+/// [`REQUEST_NO_GAME`] (the game never took a request this run: its preload has
+/// no request support) or [`PANIC`].
+///
+/// A request the game does not take within ten seconds (wall clock) is answered
+/// by the core with `SUSANOO_COMPANION_ANSWER_EXPIRED`; see `request.rs`.
+///
+/// # Safety
+///
+/// `out_id`, when non-null, must point to a writable `uint64_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_companion_request(
+    request: u32,
+    arg: i32,
+    out_id: *mut u64,
+) -> i32 {
+    guarded(|| {
+        if out_id.is_null() {
+            return BAD_ARGUMENT;
+        }
+        // The lock is the call's alone: `out_id` is written once it is released.
+        let queued = channel::shared().request(request, arg, Instant::now());
+        match queued {
+            Ok(id) => {
+                // SAFETY: `out_id` is non-null and writable (the caller's guarantee).
+                unsafe { *out_id = id };
+                REQUEST_ACCEPTED
+            }
+            Err(request::Refusal::Unknown) => BAD_CODE,
+            Err(request::Refusal::Busy) => REQUEST_BUSY,
+            Err(request::Refusal::NoGame) => REQUEST_NO_GAME,
+        }
+    })
+}
+
+/// How the request `id` stands: [`REQUEST_PENDING`] while the game has not
+/// answered (queued, or taken and running), [`REQUEST_ANSWERED`] with `*out_code`
+/// written (the game's code: 0 OK, -1 NOT_NOW, -2 UNSUPPORTED, -3 FAILED; or -4
+/// EXPIRED, the core's own), [`REQUEST_UNKNOWN`] when `id` is not the latest
+/// request, [`BAD_ARGUMENT`] (a null `out_code`) or [`PANIC`].
+///
+/// # Safety
+///
+/// `out_code`, when non-null, must point to a writable `int32_t`. It is written
+/// only on [`REQUEST_ANSWERED`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_companion_request_result(id: u64, out_code: *mut i32) -> i32 {
+    guarded(|| {
+        if out_code.is_null() {
+            return BAD_ARGUMENT;
+        }
+        let status = channel::shared().request_result(id, Instant::now());
+        match status {
+            request::Status::Answered(code) => {
+                // SAFETY: `out_code` is non-null and writable (the caller's guarantee).
+                unsafe { *out_code = code };
+                REQUEST_ANSWERED
+            }
+            request::Status::Pending => REQUEST_PENDING,
+            request::Status::Unknown => REQUEST_UNKNOWN,
         }
     })
 }

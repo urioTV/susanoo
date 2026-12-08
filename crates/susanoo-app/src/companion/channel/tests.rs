@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use crate::companion::request::{self, Refusal as RequestRefusal, Status};
+
 use super::*;
 
 /// A snapshot in the shape PokeDaisy's preload publishes (the parts the channel
@@ -944,5 +946,72 @@ fn a_pick_for_another_battle_is_dropped_not_kept() {
         channel.take(12, in_menu(1, "fight", 0)),
         None,
         "nothing waits for the same battle later"
+    );
+}
+
+#[test]
+fn a_request_is_taken_and_answered_through_the_channel() {
+    let now = Instant::now();
+    let mut channel = Channel::new();
+    assert_eq!(
+        channel.request(request::SAVE, 0, now),
+        Err(RequestRefusal::NoGame),
+        "the preload took none yet"
+    );
+    assert_eq!(channel.take_request(now), None, "nothing queued to take");
+    let id = channel.request(request::SAVE, 0, now).expect("queued");
+    assert_eq!(
+        channel.request(request::SAVE, 0, now),
+        Err(RequestRefusal::Busy)
+    );
+    assert_eq!(channel.request_result(id, now), Status::Pending);
+    let taken = channel.take_request(now).expect("the game takes it");
+    assert_eq!((taken.id, taken.request, taken.arg), (id, request::SAVE, 0));
+    assert_eq!(
+        channel.request_result(id, now),
+        Status::Pending,
+        "taken is not answered"
+    );
+    assert!(!channel.answer_request(id + 1, request::OK, now));
+    assert!(channel.answer_request(id, request::OK, now));
+    assert_eq!(
+        channel.request_result(id, now),
+        Status::Answered(request::OK)
+    );
+}
+
+#[test]
+fn a_new_run_forgets_a_request_and_its_id_is_never_reused() {
+    let now = Instant::now();
+    let mut channel = Channel::new();
+    channel.take_request(now);
+    let first = channel.request(request::SAVE, 0, now).expect("queued");
+    channel.clear();
+    assert_eq!(
+        channel.request_result(first, now),
+        Status::Unknown,
+        "the last run's request is gone"
+    );
+    assert_eq!(channel.take_request(now), None);
+    let second = channel.request(request::SAVE, 0, now).expect("queued");
+    assert!(second > first);
+}
+
+#[test]
+fn a_request_the_game_does_not_take_expires_on_the_core_clock() {
+    let start = Instant::now();
+    let mut channel = Channel::new();
+    channel.take_request(start);
+    let id = channel.request(request::SAVE, 0, start).expect("queued");
+    let late = start + request::REQUEST_TTL;
+    assert_eq!(
+        channel.request_result(id, late),
+        Status::Answered(request::EXPIRED)
+    );
+    assert_eq!(channel.take_request(late), None, "too late to take");
+    assert_eq!(
+        channel.request(request::SAVE, 0, late),
+        Ok(id + 1),
+        "expiry frees the queue"
     );
 }

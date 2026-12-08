@@ -26,6 +26,7 @@ use magnus::{RArray, RHash, RString, Ruby, Value};
 pub mod abi;
 pub mod channel;
 mod channel_ruby;
+pub mod request;
 
 /// The script the VM evaluates once, before the game's `rgss_main` block.
 const SCRIPT: &str = include_str!("companion.rb");

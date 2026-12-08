@@ -13,10 +13,14 @@
 //! #   => true / false
 //! SusanooCompanionChannel.take_action(frame, battle_id, menu, battler, menu_id)
 //! #   => {kind: :fight, index: 2} or nil
+//! SusanooCompanionChannel.take_request      # => [id, request, arg] or nil
+//! SusanooCompanionChannel.answer_request(id, code)  # => true / false
 //! ```
 //!
 //! `battle_id`, `battler` and `menu_id` are Integers or nil; `menu` is a String
 //! or nil. `menu_id` is the game's menu entry counter (see `channel.rs`).
+//! `take_request` and `answer_request` are the game's side of the host's requests
+//! (`request.rs`): a request is taken once, and its answer is the game's own code.
 
 use magnus::value::ReprValue;
 use magnus::{Error, RHash, RString, Ruby, Value};
@@ -30,6 +34,8 @@ pub fn define(ruby: &Ruby) -> Result<(), Error> {
     module.define_module_function("protocol", magnus::function!(protocol, 0))?;
     module.define_module_function("publish", magnus::function!(publish, 7))?;
     module.define_module_function("take_action", magnus::function!(take_action, 5))?;
+    module.define_module_function("take_request", magnus::function!(take_request, 0))?;
+    module.define_module_function("answer_request", magnus::function!(answer_request, 2))?;
     Ok(())
 }
 
@@ -88,6 +94,34 @@ fn take_action(
         Some(action) => action_hash(ruby, action).map(|hash| hash.as_value()),
         None => Ok(ruby.qnil().as_value()),
     }
+}
+
+/// `take_request`: the request the host queued, as `[id, request, arg]`, or nil
+/// when there is none. Taking it forgets it; the game answers it by its id. Every
+/// call — taken or not — registers this run as having a request taker, which is
+/// what lets the host queue one (`request.rs`).
+fn take_request(ruby: &Ruby) -> Result<Value, Error> {
+    // The lock is released before the Array is built: no Ruby runs with it held.
+    let taken = channel::shared().take_request(std::time::Instant::now());
+    let Some(pending) = taken else {
+        return Ok(ruby.qnil().as_value());
+    };
+    let array = ruby.ary_new_capa(3);
+    array.push(pending.id)?;
+    array.push(pending.request)?;
+    array.push(pending.arg)?;
+    Ok(array.as_value())
+}
+
+/// `answer_request(id, code)`: the game's answer for the request `id`. `true` when
+/// it was the latest request and had no answer yet; `false` for a stale id, one
+/// already answered or expired, and for a code only the core may give (-4 and
+/// anything outside 0, -1, -2, -3). Never raises.
+fn answer_request(id: i64, code: i64) -> bool {
+    let (Ok(id), Ok(code)) = (u64::try_from(id), i32::try_from(code)) else {
+        return false;
+    };
+    channel::shared().answer_request(id, code, std::time::Instant::now())
 }
 
 /// The Ruby Hash a pick is handed over as.

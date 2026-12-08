@@ -577,19 +577,22 @@ fn opt_into_companion_channel(source: &str) {
 }
 
 /// The companion channel's C ABI (`susanoo-app`'s `companion::abi`) belongs to
-/// this library's exports: a frontend reads snapshots and submits picks from
-/// the same `.so` it loads as the core. A reference from this crate makes the
-/// linker keep the definitions even with LTO and `--gc-sections` — a `cdylib`
-/// does not otherwise guarantee that a dependency's `#[no_mangle]` symbols
-/// survive. Only referenced, never defined here: no duplicate exports.
+/// this library's exports: a frontend reads snapshots, submits picks and asks the
+/// game to save itself from the same `.so` it loads as the core. A reference from
+/// this crate makes the linker keep the definitions even with LTO and
+/// `--gc-sections` — a `cdylib` does not otherwise guarantee that a dependency's
+/// `#[no_mangle]` symbols survive. Only referenced, never defined here: no
+/// duplicate exports.
 #[cfg(feature = "pokedaisy-companion")]
 fn keep_companion_abi() {
-    // Function pointers, not a call: the three names must be resolved by the
+    // Function pointers, not a call: the five names must be resolved by the
     // linker (and so exported), and taking their addresses is enough.
-    let _: [*const c_void; 3] = [
+    let _: [*const c_void; 5] = [
         susanoo::companion::abi::susanoo_companion_protocol as *const c_void,
         susanoo::companion::abi::susanoo_companion_read as *const c_void,
         susanoo::companion::abi::susanoo_companion_submit as *const c_void,
+        susanoo::companion::abi::susanoo_companion_request as *const c_void,
+        susanoo::companion::abi::susanoo_companion_request_result as *const c_void,
     ];
 }
 

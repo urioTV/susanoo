@@ -3,6 +3,8 @@
 Status: **Susanoo side implemented and checked without a device**; not yet run in a
 real PokeDaisy game and not wired into a host by this repository. The launcher's
 companion (`companion.rb`, `SusanooHost`) is unchanged and stays the default.
+Protocol stays **1**: snapshots, picks and the three original C functions are
+byte-for-byte unchanged; requests (`SUSANOO_COMPANION_REQUEST_*`) are additive.
 
 PokeDaisy's companion extractor (`linux/pc_games/pokedaisy_companion.rb` in the
 PokeDaisy repository) stays the extractor: it reads the game's party, bag, Town
@@ -16,11 +18,14 @@ game. Nothing game-specific is re-implemented in Rust.
 |---|---|
 | `crates/susanoo-app/src/companion/channel.rs` | Pure Rust state: one snapshot, one pending pick, menu incarnations and the rules (no Ruby) |
 | `crates/susanoo-app/src/companion/channel_ruby.rs` | Magnus: `SusanooCompanionChannel`, called by the preload on the game thread |
-| `crates/susanoo-app/src/companion/abi.rs` | C-ABI for a host: protocol, atomic read, submit |
+| `crates/susanoo-app/src/companion/abi.rs` | C-ABI for a host: protocol, atomic read, submit, request |
+| `crates/susanoo-app/src/companion/request.rs` | Pure Rust: the one pending request, its id, its answer and its expiry (no Ruby) |
 | `crates/susanoo-app/include/susanoo_companion.h` | The C header of that ABI |
 | `crates/susanoo-app/src/companion.rs` | `enable_pokedaisy_preload`, the opt-in branch of `install`, `clear` |
 | `crates/susanoo-app/tests/companion_abi.rs` | Rust: the C-ABI (atomic read, tokened picks, async reads) |
 | `crates/susanoo-app/tests/companion_channel_vm.rs` | Rust: the Ruby glue in a real VM (one test; one VM per process) |
+| `crates/susanoo-app/tests/companion_request_abi.rs` | Rust: the request C-ABI end to end (queue, busy, take, answer, expiry, new run) |
+| `crates/susanoo-app/tests/companion_request_vm.rs` | Rust: `take_request`/`answer_request` in a real VM (one test; one VM per process) |
 | `crates/susanoo-app/tests/companion_fixtures.rs` | Rust: the snapshots the preload emits on each variant, through the channel |
 | `crates/susanoo-app/tests/companion_launcher_vm.rs` | Rust: without the opt-in, the launcher's companion installs as before |
 | `crates/susanoo-app/tests/abi/` | C: the header compiled against the cdylib (layout, constants, symbols, errors) |
@@ -84,7 +89,7 @@ SusanooCompanionChannel.take_action(frame, battle_id, menu, battler, menu_id)
 
 ### Host side (C-ABI, any thread, no Ruby)
 
-Header: `crates/susanoo-app/include/susanoo_companion.h`. Three functions; each
+Header: `crates/susanoo-app/include/susanoo_companion.h`. Five functions; each
 returns a code and never unwinds (a panic returns `-100`).
 
 ```c
@@ -102,6 +107,8 @@ uint32_t susanoo_companion_protocol(void);
 int32_t  susanoo_companion_read(uint64_t after_seq, uint8_t *buf, size_t cap,
                                 SusanooCompanionSnapshot *out);
 int32_t  susanoo_companion_submit(const SusanooCompanionPick *pick);
+int32_t  susanoo_companion_request(uint32_t request, int32_t arg, uint64_t *out_id);
+int32_t  susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 ```
 
 - **`read`** copies the newest snapshot if it is newer than `after_seq`. The JSON
@@ -122,6 +129,9 @@ int32_t  susanoo_companion_submit(const SusanooCompanionPick *pick);
 Menu codes: 1 `command`, 2 `fight`, 3 `party`, 4 `bag`; 0 is "none" (a snapshot
 between menus; never a pick's menu). Battler `-1` is "none".
 
+The two request functions are the other direction and have their own section
+below (`requests`).
+
 ### No game-side C export
 
 There is no C export for the game side. The game runs in the same Magnus VM as
@@ -129,6 +139,161 @@ the engine (`ruby_host.rs`): the libretro shim in the sibling worktree
 (`susanoo-libretro`) hands its preload to `enable_pokedaisy_preload` and gets the
 Magnus module, as the launcher does. A C game-side entry would have no consumer, so
 it is not part of the ABI.
+
+## Requests: asking the game to save itself
+
+A **request** is the one thing the host asks the game to *do*. So far there is one
+kind, `SUSANOO_COMPANION_REQUEST_SAVE`: the host wants a save, and the game makes
+it through **its own save routine**, in its own Ruby, at a moment it chooses. This
+is deliberately not an emulator save state (`retro_serialize` was reverted): the
+file the game writes is the game's, with its own correctness rules, and what SAVE
+means in Essentials is the *host's* knowledge, not Susanoo's. Susanoo carries the
+request, the id and the number the game answered with, and nothing else.
+
+State: `crates/susanoo-app/src/companion/request.rs` (plain Rust, in the same
+mutex as the snapshot and the pick). The Ruby side and the C side reach it the
+same way they reach the rest of the channel.
+
+### Game side: taking a request (Ruby, game thread, a Magnus call)
+
+```ruby
+SusanooCompanionChannel.take_request
+  # => [id, request, arg] | nil    (marks it taken; the first call of a run also
+                                  #  registers that the preload supports requests)
+SusanooCompanionChannel.answer_request(id, code)
+  # => true | false                (false for a stale id, one already answered or
+                                  #  expired, and for a code only the core may give)
+```
+
+`take_request` is called every frame from the preload's `Graphics.update` hook, as
+`take_action` is; it returns `nil` when there is nothing to take, and it never
+raises. A request is taken once. `answer_request` must be given the id it took;
+the game's codes are `0` OK, `-1` NOT_NOW (not on the field, busy — retry), `-2`
+UNSUPPORTED (the game has no such routine) and `-3` FAILED (the routine raised or
+returned false). `-4` is the core's own and is refused from Ruby.
+
+### Host side: queueing one and reading the answer (C-ABI, any thread, no Ruby)
+
+```c
+#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* arg is reserved: pass 0 */
+
+#define SUSANOO_COMPANION_REQUEST_ACCEPTED 0     /* queued: *out_id written */
+#define SUSANOO_COMPANION_REQUEST_BUSY (-40)     /* one is queued/taken, unanswered */
+#define SUSANOO_COMPANION_REQUEST_UNKNOWN (-41)  /* not the latest request */
+#define SUSANOO_COMPANION_REQUEST_NO_GAME (-42)  /* the game never took one this run */
+#define SUSANOO_COMPANION_REQUEST_ANSWERED 0     /* result: *out_code written */
+#define SUSANOO_COMPANION_REQUEST_PENDING 1      /* result: queued or running */
+
+#define SUSANOO_COMPANION_ANSWER_OK 0
+#define SUSANOO_COMPANION_ANSWER_NOT_NOW (-1)
+#define SUSANOO_COMPANION_ANSWER_UNSUPPORTED (-2)
+#define SUSANOO_COMPANION_ANSWER_FAILED (-3)
+#define SUSANOO_COMPANION_ANSWER_EXPIRED (-4)    /* the core's own */
+
+int32_t susanoo_companion_request(uint32_t request, int32_t arg, uint64_t *out_id);
+int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
+```
+
+- **`request`** queues one request and writes a fresh, non-zero id. Results: `0`
+  queued; `-2` a null `out_id`; `-3` a request code this protocol does not have;
+  `-40` another request is queued or taken and unanswered; `-42` the game never
+  took a request this run, so its preload does not support requests. A request is
+  *not* treated as "there is a game running": that is what the snapshot is for.
+- **`request_result`** reports how it stands: `1` pending (queued, or taken and
+  running), `0` answered with `*out_code` written (one of the `ANSWER_*` codes —
+  the game's own, or the core's `-4`), `-41` an id that is not the latest (a newer
+  request replaced it, or a new run began), `-2` a null `out_code`.
+- **One at a time.** A second request while the first is queued or taken is `-40`.
+  Once answered — by the game or by the core's expiry — the queue is free again.
+- **Ids never repeat.** They count up across runs, so an answer meant for the last
+  run names nothing in this one (`-41`); a new run (`clear()`) also forgets which
+  requests were pending and that a taker existed.
+- **Expiry is the core's, and it is wall clock.** A request the game does not take
+  within **10 seconds** is answered `-4 EXPIRED` by the core: the next
+  `request_result` returns `0` with `-4`, and `take_request` will not hand it out.
+  Wall clock, not game frames, because `take_request` carries no frame number and
+  a frozen game (its frames stopped) must expire too.
+- **A taken request has no core deadline.** Once the game took it, its routine is
+  running and the answer is the only honest end; a frontend that wants a bound
+  uses its own timeout (and sees `1` until the answer or the end of the run).
+
+### A reference preload snippet (the HOST's code, not Susanoo's)
+
+What "SAVE" means is decided here, in the host's Ruby, and nowhere else. This is
+the shape a PokeDaisy preload would use: take a request every frame, refuse when
+the game is not on the field, and call the game's own routine — `Game.save` on
+Essentials v20+, `pbSave` on older ones — then answer with the game's result.
+
+```ruby
+# PokeDaisy's preload, not Susanoo. Included for illustration; not applied by this
+# repository and not part of the channel's contract.
+module PokeDaisyRequests
+  SAVE = 1        # SusanooCompanionChannel request code: SUSANOO_COMPANION_REQUEST_SAVE
+  OK = 0
+  NOT_NOW = -1
+  UNSUPPORTED = -2
+  FAILED = -3
+
+  module_function
+
+  # Called every frame from the preload's Graphics.update wrapper, after the
+  # game's own menus have been served for that frame.
+  def tick
+    request = SusanooCompanionChannel.take_request
+    return if request.nil?
+
+    id, kind, _arg = request
+    SusanooCompanionChannel.answer_request(id, run(kind))
+  end
+
+  def run(kind)
+    return UNSUPPORTED unless kind == SAVE
+    return NOT_NOW unless on_the_field?
+
+    save = save_routine
+    return UNSUPPORTED if save.nil?
+
+    save.call ? OK : FAILED
+  rescue SystemExit
+    raise                       # a game that must stop still stops
+  rescue Exception => error     # the engine's MKXPError is not a StandardError
+    log("request: the save raised #{error.class}: #{error.message}")
+    FAILED
+  end
+
+  # "On the field" is the host's judgement: a map scene, a player, no message
+  # window and no menu. Saving mid-battle or mid-message is the game's problem to
+  # refuse, so only the obvious states are accepted here.
+  def on_the_field?
+    return false unless defined?($scene) && $scene.is_a?(Scene_Map)
+    return false if defined?($game_temp) && $game_temp && $game_temp.message_window_showing
+    defined?($game_player) && !$game_player.nil?
+  end
+
+  # Essentials v20+ `Game.save`, older `pbSave` (a private Kernel method), or nil.
+  def save_routine
+    if defined?(Game) && Game.respond_to?(:save)
+      -> { Game.save }
+    elsif Object.private_method_defined?(:pbSave)
+      -> { pbSave }
+    elsif respond_to?(:pbSave, true)
+      -> { pbSave }
+    end
+  end
+
+  def log(message)
+    File.open("susanoo-preload.log", "a") { |file| file.puts(message) } rescue nil
+  end
+end
+
+# The preload's existing Graphics.update wrapper calls PokeDaisyRequests.tick.
+```
+
+Rules the snippet keeps, which any preload must keep: answer in the frame it took
+(`answer_request` with the id `take_request` returned), never take twice, answer
+`-2` when the game has no such routine rather than raising, and answer `-3` for a
+raised or false routine instead of leaving the host waiting.
+
 
 ## Opt-in and ordering
 
@@ -232,12 +397,29 @@ they opt in, so the mailbox stays their transport until a build opts in.
 - **The publish dedupe.** `publish` skips a snapshot equal to the last one. Snapshots
   carry `frame`, so consecutive snapshots never match and every 15-frame publish goes
   out; a menu entry is therefore visible to the host within at most 15 frames.
-- **Symbols.** This change exports only the three host functions from the cdylib
-  (`libsusanoo`), checked with `nm -D` on the desktop build. Not checked in the
-  Android `.so`.
+- **Symbols.** This change exports only the five host functions from the cdylib
+  (`libsusanoo`) and from `libsusanoo_libretro`, checked with `nm -D` on the
+  desktop build. Not checked in the Android `.so`.
 - **Counts.** A fight or switch pick needs the move count or party size in the
   snapshot of its token; without them it is refused (`-26`), never guessed.
 - **Battle identity.** `battle&.object_id` is stable for one battle in one VM. A
   binding that cannot give one must pass nil and gets no picks (safe).
+- **Requests are new and unexercised by a game.** `request.rs`, the two C
+  functions and the two Ruby methods are unit- and VM-tested (queue, busy,
+  unknown, expiry, answer, new run) and the C header compiles against the
+  library, but no Essentials game has answered a SAVE: the snippet above is
+  documented, not run.
+- **`-42` before the game's first frame.** The "a taker exists" flag is set by the
+  preload's first `take_request` of the run, which is a frame hook. A host that
+  requests a save before the game has run one frame is told `-42`; ask once the
+  game is running (a snapshot is a good sign) and treat `-42` as "not yet", or
+  retry.
+- **A taken request has no core deadline.** A preload that takes one and never
+  answers leaves the host at `PENDING` until the run ends. The preload must answer
+  in the same frame (the snippet does), and the frontend should still bound its
+  own wait.
+- **Expiry is wall clock.** A device that stalls for ten seconds between queueing
+  and the game's next frame gets `-4` even though the game was alive; the host may
+  simply ask again.
 - **No device, no emulator, no network**: nothing here ran on a phone or in a
   game.
