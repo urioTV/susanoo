@@ -96,7 +96,11 @@ mod tests {
         assert_eq!(scancode_for(joypad::A), Some(scancode::RETURN), "ENTER");
         assert_eq!(scancode_for(joypad::B), Some(scancode::ESCAPE), "ESC");
         assert_eq!(scancode_for(joypad::START), Some(scancode::LALT), "ALT");
-        assert_eq!(scancode_for(joypad::X), Some(scancode::LSHIFT), "LEFT SHIFT");
+        assert_eq!(
+            scancode_for(joypad::X),
+            Some(scancode::LSHIFT),
+            "LEFT SHIFT"
+        );
         assert_eq!(scancode_for(joypad::R2), Some(scancode::RSHIFT), "SHIFT");
         assert_eq!(scancode_for(joypad::L2), Some(scancode::LCTRL), "CTRL");
         assert_eq!(scancode_for(joypad::Y), Some(scancode::A), "A KEY");
@@ -122,7 +126,10 @@ mod tests {
         );
         assert!(released.is_empty());
 
-        let (pressed, released) = changes((1 << joypad::A) | (1 << joypad::SELECT), 1 << joypad::SELECT);
+        let (pressed, released) = changes(
+            (1 << joypad::A) | (1 << joypad::SELECT),
+            1 << joypad::SELECT,
+        );
         assert!(pressed.is_empty());
         assert_eq!(released, vec![i32::from(scancode::RETURN)]);
 

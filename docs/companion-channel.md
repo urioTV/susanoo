@@ -133,8 +133,26 @@ it is not part of the ABI.
 ## Opt-in and ordering
 
 1. **The host opts in before the game starts:** `companion::enable_pokedaisy_preload(source)`
-   with the app's trusted preload source. The libretro shim does this today under its
-   `pokedaisy-companion` feature. Nothing else changes without the call.
+   with the app's trusted preload source. The libretro core does this in
+   `retro_load_game`, under its `pokedaisy-companion` feature (on by default), from the
+   file the frontend named before the load:
+
+   ```c
+   /* Optional, not a libretro entry point: resolve it with dlsym before retro_load_game. */
+   void susanoo_libretro_set_preload(const char *ruby_path); /* NULL or "" clears */
+   uint32_t susanoo_libretro_api_version(void);              /* 1 */
+
+   /* Or, for a host that cannot resolve extra symbols: */
+   SUSANOO_LIBRETRO_PRELOAD=/path/to/pokedaisy_companion.rb
+   ```
+
+   The core reads the file once (regular, UTF-8, at most 1 MiB), hands its text to
+   `enable_pokedaisy_preload` before the engine's thread starts, and the engine's
+   `companion::install` does the rest. A missing or unreadable file is a warning, not a
+   failed load. The path is the application's own file: the core never looks for a
+   preload in the game's folder. `docs/libretro.md` has the core's side, and the three
+   `susanoo_companion_*` C functions are exported from `libsusanoo_libretro.so` as well
+   (the same library the frontend loads as a core). Nothing else changes without the call.
 2. **`companion::install(ruby)`** (from `ruby_host.rs`, before the game's scripts): when
    opted in it defines `SusanooCompanionChannel`, then evaluates the preload. The
    launcher's `SusanooHost` and `companion.rb` are not evaluated in that VM.

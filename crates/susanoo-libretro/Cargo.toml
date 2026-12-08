@@ -16,10 +16,11 @@ name = "susanoo_libretro"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The typed PokeDaisy companion channel (`companion::enable_pokedaisy_preload`
-# in susanoo-app, the `agent/susanoo-companion` branch). Off until that is
-# merged: with it on, a preload the host names is handed to the engine's
-# companion channel instead of the launcher's script.
+# The typed PokeDaisy companion channel (`susanoo-app`'s
+# `companion::enable_pokedaisy_preload`): a preload the host names is handed to
+# the engine instead of the launcher's own companion script, and the channel's
+# C ABI (`susanoo_companion_*`) is exported from this library too.
+default = ["pokedaisy-companion"]
 pokedaisy-companion = []
 
 [dependencies]

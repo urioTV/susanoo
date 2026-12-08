@@ -83,7 +83,8 @@ design (startup indexing, asset reuse): [cache.md](cache.md).
 │   ├── susanoo-scene/     # RGSS objects behind the engine's facades
 │   ├── susanoo-ruby/      # Ruby classes in Rust (magnus)
 │   ├── rgss/              # RGSSAD / RGSS2A / RGSS3A reader and extractor
-│   └── rmarshal/          # Ruby Marshal 4.8 parser
+│   ├── rmarshal/          # Ruby Marshal 4.8 parser
+│   └── susanoo-libretro/  # the libretro core (PokeDaisy's PC games; docs/libretro.md)
 ├── engine/
 │   ├── kotlin/            # the game host: GameActivity (:engine), EngineBridge, overlays
 │   └── test/              # the host's JVM tests (a fake engine; no device)

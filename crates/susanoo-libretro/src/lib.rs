@@ -71,8 +71,7 @@ use std::time::{Duration, Instant};
 
 use abi::{
     AudioSample, AudioSampleBatch, Environment, GameGeometry, GameInfo, InputPoll, InputState,
-    LogCallback, LogPrintf, SystemAvInfo, SystemInfo, SystemTiming, VideoRefresh,
-    log_level,
+    LogCallback, LogPrintf, SystemAvInfo, SystemInfo, SystemTiming, VideoRefresh, log_level,
 };
 
 /* ---- the frontend's callbacks ------------------------------------------- */
@@ -181,9 +180,7 @@ struct Gate {
 }
 
 fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 impl Gate {
@@ -211,7 +208,10 @@ impl Gate {
         if width == 0 || height == 0 || rgba.len() < pixels * 4 {
             log(
                 log_level::WARN,
-                &format!("frame: a {width}x{height} picture of {} bytes is too small", rgba.len()),
+                &format!(
+                    "frame: a {width}x{height} picture of {} bytes is too small",
+                    rgba.len()
+                ),
             );
             return;
         }
@@ -224,14 +224,19 @@ impl Gate {
         // RGBA rows from the renderer into XRGB8888, the byte order of a
         // little-endian `uint32_t` (B, G, R, unused).
         for pixel in rgba[..pixels * 4].as_chunks::<4>().0 {
-            frame.back.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0]);
+            frame
+                .back
+                .extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0]);
         }
         frame.width = width;
         frame.height = height;
         frame.published += 1;
         self.wake.notify_all();
         while frame.taken < frame.published && !frame.ended {
-            frame = self.wake.wait(frame).unwrap_or_else(|poison| poison.into_inner());
+            frame = self
+                .wake
+                .wait(frame)
+                .unwrap_or_else(|poison| poison.into_inner());
         }
     }
 
@@ -240,7 +245,10 @@ impl Gate {
     fn take(&self, front: &mut Vec<u8>) -> Option<(u32, u32)> {
         let mut frame = guard(&self.frame);
         while frame.published == frame.taken && !frame.ended {
-            frame = self.wake.wait(frame).unwrap_or_else(|poison| poison.into_inner());
+            frame = self
+                .wake
+                .wait(frame)
+                .unwrap_or_else(|poison| poison.into_inner());
         }
         if frame.published == frame.taken {
             return None;
@@ -359,10 +367,7 @@ fn guarded<R>(fallback: R, name: &str, action: impl FnOnce() -> R) -> R {
                 .map(|text| (*text).to_string())
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_string());
-            log(
-                log_level::ERROR,
-                &format!("{name} panicked: {message}"),
-            );
+            log(log_level::ERROR, &format!("{name} panicked: {message}"));
             fallback
         }
     }
@@ -553,10 +558,11 @@ fn host_config(save: &Path) -> Result<PathBuf, String> {
 fn opt_into_companion_channel(source: &str) {
     #[cfg(feature = "pokedaisy-companion")]
     {
+        keep_companion_abi();
         susanoo::companion::enable_pokedaisy_preload(source.to_owned());
         log(
             log_level::WARN,
-            "preload: the companion channel is installed for this game",
+            "preload: the app's preload and the companion channel are installed for this game",
         );
     }
     #[cfg(not(feature = "pokedaisy-companion"))]
@@ -567,6 +573,23 @@ fn opt_into_companion_channel(source: &str) {
             "preload: a preload is configured but this build has no companion channel (feature pokedaisy-companion)",
         );
     }
+}
+
+/// The companion channel's C ABI (`susanoo-app`'s `companion::abi`) belongs to
+/// this library's exports: a frontend reads snapshots and submits picks from
+/// the same `.so` it loads as the core. A reference from this crate makes the
+/// linker keep the definitions even with LTO and `--gc-sections` — a `cdylib`
+/// does not otherwise guarantee that a dependency's `#[no_mangle]` symbols
+/// survive. Only referenced, never defined here: no duplicate exports.
+#[cfg(feature = "pokedaisy-companion")]
+fn keep_companion_abi() {
+    // Function pointers, not a call: the three names must be resolved by the
+    // linker (and so exported), and taking their addresses is enough.
+    let _: [*const c_void; 3] = [
+        susanoo::companion::abi::susanoo_companion_protocol as *const c_void,
+        susanoo::companion::abi::susanoo_companion_read as *const c_void,
+        susanoo::companion::abi::susanoo_companion_submit as *const c_void,
+    ];
 }
 
 /// Whether the engine's own one-time setup is done (it is process-wide).
@@ -710,7 +733,9 @@ fn load(info: *const GameInfo) -> bool {
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         if gate.finished() {
-            let failure = gate.failure().unwrap_or_else(|| "the game did not start".to_string());
+            let failure = gate
+                .failure()
+                .unwrap_or_else(|| "the game did not start".to_string());
             log(log_level::ERROR, &format!("retro_load_game: {failure}"));
             let _ = thread.join();
             susanoo::frame_sink::set(None);
@@ -718,8 +743,7 @@ fn load(info: *const GameInfo) -> bool {
         }
         if matches!(
             susanoo::startup_progress::stage(),
-            susanoo::startup_progress::Stage::Engine
-                | susanoo::startup_progress::Stage::Running
+            susanoo::startup_progress::Stage::Engine | susanoo::startup_progress::Stage::Running
         ) {
             break;
         }
@@ -777,10 +801,8 @@ fn unload() {
     let Some(mut core) = core().take() else {
         return;
     };
-    if core.stop() {
-        if core.sink_installed {
-            susanoo::frame_sink::set(None);
-        }
+    if core.stop() && core.sink_installed {
+        susanoo::frame_sink::set(None);
     }
 }
 
@@ -982,10 +1004,7 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut SystemAvInfo) {
                     max_height: height,
                     aspect_ratio: width as f32 / height.max(1) as f32,
                 },
-                timing: SystemTiming {
-                    fps,
-                    sample_rate,
-                },
+                timing: SystemTiming { fps, sample_rate },
             };
         }
     });
@@ -1072,7 +1091,9 @@ pub unsafe extern "C" fn susanoo_libretro_set_preload(path: *const c_char) {
             return;
         }
         // SAFETY: the caller passes a NUL-terminated string.
-        let text = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+        let text = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
         preload::set(Some(PathBuf::from(text)));
     });
 }
@@ -1090,10 +1111,8 @@ mod tests {
 
     #[test]
     fn a_game_folder_is_found_around_its_ini() {
-        let dir = std::env::temp_dir().join(format!(
-            "susanoo-libretro-game-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("susanoo-libretro-game-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Pokemon Test/Data")).unwrap();
         std::fs::write(dir.join("Pokemon Test/Game.ini"), b"[Game]\n").unwrap();
@@ -1111,10 +1130,8 @@ mod tests {
 
     #[test]
     fn the_engine_configuration_is_written_where_the_host_saves() {
-        let save = std::env::temp_dir().join(format!(
-            "susanoo-libretro-save-{}",
-            std::process::id()
-        ));
+        let save =
+            std::env::temp_dir().join(format!("susanoo-libretro-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
         let path = host_config(&save).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1151,7 +1168,7 @@ mod tests {
             .collect();
         assert_eq!(
             words,
-            vec![0x00_0A_14_1E, 0x00_C8_64_32],
+            vec![0x000A_141E, 0x00C8_6432],
             "0x00RRGGBB from RGBA rows"
         );
     }
@@ -1185,7 +1202,10 @@ mod tests {
         assert!(!info.block_extract);
         // SAFETY: the strings are the core's own statics.
         unsafe {
-            assert_eq!(CStr::from_ptr(info.library_name).to_str().unwrap(), "Susanoo");
+            assert_eq!(
+                CStr::from_ptr(info.library_name).to_str().unwrap(),
+                "Susanoo"
+            );
             assert!(
                 CStr::from_ptr(info.library_version)
                     .to_str()

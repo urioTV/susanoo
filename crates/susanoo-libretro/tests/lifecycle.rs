@@ -25,10 +25,12 @@
 //! ```
 
 use std::ffi::{CString, c_char, c_void};
-use std::io::Write;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+mod fixture;
+
+use fixture::{Game, status};
 
 use susanoo_libretro::abi::{
     API_VERSION, AudioSample, AudioSampleBatch, GameGeometry, GameInfo, InputPoll, InputState,
@@ -36,11 +38,10 @@ use susanoo_libretro::abi::{
 };
 use susanoo_libretro::{
     retro_api_version, retro_deinit, retro_get_memory_data, retro_get_memory_size,
-    retro_get_region, retro_get_system_av_info, retro_get_system_info, retro_init,
-    retro_load_game, retro_run, retro_serialize_size, retro_set_audio_sample,
-    retro_set_audio_sample_batch, retro_set_controller_port_device, retro_set_environment,
-    retro_set_input_poll, retro_set_input_state, retro_set_video_refresh, retro_unload_game,
-    retro_unserialize,
+    retro_get_region, retro_get_system_av_info, retro_get_system_info, retro_init, retro_load_game,
+    retro_run, retro_serialize_size, retro_set_audio_sample, retro_set_audio_sample_batch,
+    retro_set_controller_port_device, retro_set_environment, retro_set_input_poll,
+    retro_set_input_state, retro_set_video_refresh, retro_unload_game, retro_unserialize,
 };
 
 /* ---- what the frontend sees --------------------------------------------- */
@@ -140,185 +141,16 @@ unsafe extern "C" fn input_state(_port: u32, _device: u32, _index: u32, id: u32)
     }
 }
 
-/* ---- the test game ------------------------------------------------------- */
-
-/// Marshal's length encoding (`w_long`): `len + 5` for 0..=122, otherwise a
-/// count of the significant bytes and those bytes, little-endian.
-fn marshal_length(out: &mut Vec<u8>, len: usize) {
-    if len < 123 {
-        out.push(len as u8 + 5);
-        return;
-    }
-    let bytes = (len as u32).to_le_bytes();
-    let significant = bytes
-        .iter()
-        .rposition(|byte| *byte != 0)
-        .map_or(1, |index| index + 1);
-    out.push(significant as u8);
-    out.extend_from_slice(&bytes[..significant]);
-}
-
-/// `Data/Scripts.rxdata`: `Marshal.dump([[1, "Main", Zlib::Deflate.deflate(code)]])`,
-/// byte for byte what RPG Maker writes (a Marshal 4.8 array of a fixnum, an
-/// UTF-8 string and a binary string).
-fn scripts_rxdata(code: &str) -> Vec<u8> {
-    let mut deflated = Vec::new();
-    let mut encoder =
-        flate2::write::ZlibEncoder::new(&mut deflated, flate2::Compression::default());
-    encoder.write_all(code.as_bytes()).unwrap();
-    encoder.finish().unwrap();
-
-    let name = b"Main";
-    let mut out = vec![
-        0x04, 0x08, // Marshal 4.8
-        0x5b, 0x06, // array of 1
-        0x5b, 0x08, // array of 3
-        0x69, 0x06, // 1, the section's id
-        0x49, // a string with instance variables
-        0x22, // a string
-    ];
-    marshal_length(&mut out, name.len());
-    out.extend_from_slice(name);
-    out.extend_from_slice(&[0x06, 0x3a, 0x06, 0x45, 0x54]); // 1 ivar, :E => true (UTF-8)
-    out.push(0x22);
-    marshal_length(&mut out, deflated.len());
-    out.extend_from_slice(&deflated);
-    out
-}
-
-/// A short stereo 16-bit WAV: a 440 Hz tone, so the mix has something to play.
-fn tone_wav() -> Vec<u8> {
-    let rate = 44_100u32;
-    let frames = rate / 2;
-    let mut pcm = Vec::with_capacity(frames as usize * 4);
-    for frame in 0..frames {
-        let value = (f64::sin(std::f64::consts::TAU * 440.0 * f64::from(frame) / f64::from(rate))
-            * 12_000.0) as i16;
-        pcm.extend_from_slice(&value.to_le_bytes());
-        pcm.extend_from_slice(&value.to_le_bytes());
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&2u16.to_le_bytes()); // stereo
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 4).to_le_bytes()); // byte rate
-    out.extend_from_slice(&4u16.to_le_bytes()); // block align
-    out.extend_from_slice(&16u16.to_le_bytes()); // bits
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    out.extend_from_slice(&pcm);
-    out
-}
-
-/// The game's script: a blue screen, music, a save in `System.data_directory`
-/// and a loop of frames that stops once the pad pressed Enter (`Input::C`).
-const SCRIPT: &str = r#"
-bitmap = Bitmap.new(640, 480)
-bitmap.fill_rect(0, 0, 640, 480, Color.new(0, 128, 255))
-sprite = Sprite.new
-sprite.bitmap = bitmap
-begin
-  Audio.bgm_play("Audio/BGM/tone", 100, 100)
-rescue Exception
-end
-dir = System.data_directory
-status = lambda do |n, c|
-  File.open(File.join(dir, "libretro-status.txt"), "wb") { |f| f.write("frames=#{n} c=#{c}") }
-end
-status.call(0, false)
-n = 0
-seen = false
-while n < 120
-  Graphics.update
-  Input.update
-  n += 1
-  seen = true if Input.press?(Input::C)
-  status.call(n, seen)
-  break if n >= 6 && seen
-end
-Graphics.update
-status.call(n, seen)
-exit
-"#;
-
-struct Game {
-    root: PathBuf,
-    game: PathBuf,
-    save: PathBuf,
-    system: PathBuf,
-    ini: CString,
-}
-
-impl Game {
-    fn build(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "susanoo-libretro-lifecycle-{}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let game = root.join("game");
-        let save = root.join("save");
-        let system = root.join("system");
-        std::fs::create_dir_all(game.join("Data")).unwrap();
-        std::fs::create_dir_all(game.join("Audio/BGM")).unwrap();
-        std::fs::create_dir_all(&save).unwrap();
-        std::fs::create_dir_all(&system).unwrap();
-        std::fs::write(
-            game.join("Game.ini"),
-            b"[Game]\nLibrary=RGSS104E.dll\nScripts=Data\\Scripts.rxdata\nTitle=Libretro Test\nRTP1=\n",
-        )
-        .unwrap();
-        std::fs::write(game.join("Data/Scripts.rxdata"), scripts_rxdata(SCRIPT)).unwrap();
-        std::fs::write(game.join("Audio/BGM/tone.wav"), tone_wav()).unwrap();
-        let ini = CString::new(game.join("Game.ini").to_string_lossy().as_ref()).unwrap();
-        Self {
-            root,
-            game,
-            save,
-            system,
-            ini,
-        }
-    }
-
-    /// Every file of the game's folder, so a write into it can be seen.
-    fn files(&self) -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        let mut stack = vec![self.game.clone()];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    out.push(path.strip_prefix(&self.game).unwrap().to_path_buf());
-                }
-            }
-        }
-        out.sort();
-        out
-    }
-}
-
-impl Drop for Game {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn status(game: &Game) -> String {
-    std::fs::read_to_string(game.save.join("libretro-status.txt")).unwrap_or_default()
-}
-
 #[test]
 #[ignore = "requires an offscreen GPU adapter (run it as `rs-test-gpu`, see the module docs)"]
 fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
-    let game = Game::build("run");
-    SYSTEM_DIR.set(CString::new(game.system.to_string_lossy().as_ref()).unwrap()).ok();
-    SAVE_DIR.set(CString::new(game.save.to_string_lossy().as_ref()).unwrap()).ok();
+    let game = Game::build("run", fixture::LIFECYCLE_SCRIPT);
+    SYSTEM_DIR
+        .set(CString::new(game.system.to_string_lossy().as_ref()).unwrap())
+        .ok();
+    SAVE_DIR
+        .set(CString::new(game.save.to_string_lossy().as_ref()).unwrap())
+        .ok();
     let before = game.files();
 
     // The frontend's setup, in the order a frontend does it.
@@ -387,18 +219,16 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
     // Play it: the pad presses Enter (RetroPad A) from the fourth frame, and
     // the script stops once it sees RGSS `Input::C`.
     let mut runs = 0;
-    let mut slowest = std::time::Duration::ZERO;
-    let started = std::time::Instant::now();
+    let mut costs: Vec<std::time::Duration> = Vec::new();
     while runs < 400 && !SHUTDOWN.load(Ordering::SeqCst) {
         if FRAMES.load(Ordering::SeqCst) >= 4 {
             PAD.store(1 << 8, Ordering::SeqCst);
         }
         let at = std::time::Instant::now();
         retro_run();
-        slowest = slowest.max(at.elapsed());
+        costs.push(at.elapsed());
         runs += 1;
     }
-    let played = started.elapsed();
     assert!(
         SHUTDOWN.load(Ordering::SeqCst),
         "the game quit and the core said SHUTDOWN ({runs} runs, {} frames): {}",
@@ -411,10 +241,17 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
     // The measurement the desktop can make: what one frame costs here, from
     // `retro_run` (the engine's Ruby step, its wgpu frame, the readback) to the
     // next. The Android number is the owner's device run.
+    let first = costs.first().copied().unwrap_or_default().as_secs_f64() * 1e3;
+    let steady: Vec<f64> = costs
+        .iter()
+        .skip(1)
+        .map(|cost| cost.as_secs_f64() * 1e3)
+        .collect();
+    let average = steady.iter().sum::<f64>() / steady.len().max(1) as f64;
     eprintln!(
-        "libretro: {frames} pictures in {runs} runs: {:.2} ms per frame on average, {:.2} ms the slowest",
-        played.as_secs_f64() * 1e3 / runs.max(1) as f64,
-        slowest.as_secs_f64() * 1e3
+        "libretro: {frames} pictures in {runs} runs: first {first:.1} ms          (device and shaders), then {average:.1} ms a frame on average ({}..{:.1} ms)",
+        steady.iter().fold(f64::INFINITY, |a, b| a.min(*b)),
+        steady.iter().fold(0.0f64, |a, b| a.max(*b)),
     );
     let last = LAST_FRAME.lock().unwrap().take().expect("a picture");
     assert_eq!((last.0, last.1), (640, 480));
@@ -438,7 +275,10 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
     // The game's own save went to the frontend's directory, and its script saw
     // the pad: the status file says so.
     let status = status(&game);
-    assert!(status.contains("c=true"), "the pad reached the game: {status}");
+    assert!(
+        status.contains("c=true"),
+        "the pad reached the game: {status}"
+    );
     assert!(
         !status.contains("frames=0 "),
         "the game ran its frames: {status}"

@@ -41,9 +41,8 @@ static PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Names the file (the C entry point's body). `None` or an empty path clears
 /// it. Only the path is kept: the file is read at load.
 pub fn set(path: Option<PathBuf>) {
-    *PATH
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) = path.filter(|path| !path.as_os_str().is_empty());
+    *PATH.lock().unwrap_or_else(|poison| poison.into_inner()) =
+        path.filter(|path| !path.as_os_str().is_empty());
 }
 
 /// The path in force: the one the host named, else the environment's.
@@ -62,14 +61,15 @@ pub fn path() -> Option<PathBuf> {
 /// file cannot be used, with the reason logged (a warning, never fatal).
 pub fn source() -> Option<String> {
     let path = path()?;
-    read(&path).map_err(|reason| {
-        crate::log(
-            crate::abi::log_level::WARN,
-            &format!("preload: {}: {reason}", path.display()),
-        );
-        reason
-    })
-    .ok()
+    read(&path)
+        .map_err(|reason| {
+            crate::log(
+                crate::abi::log_level::WARN,
+                &format!("preload: {}: {reason}", path.display()),
+            );
+            reason
+        })
+        .ok()
 }
 
 /// Reads one preload file: regular, at most [`MAX_BYTES`], UTF-8.
@@ -113,7 +113,11 @@ mod tests {
         assert_eq!(read(&dir.join("binary.rb")).unwrap_err(), "not UTF-8 text");
 
         std::fs::write(dir.join("big.rb"), vec![b'x'; MAX_BYTES + 1]).unwrap();
-        assert!(read(&dir.join("big.rb")).unwrap_err().contains("larger than"));
+        assert!(
+            read(&dir.join("big.rb"))
+                .unwrap_err()
+                .contains("larger than")
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

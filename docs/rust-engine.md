@@ -57,9 +57,13 @@ crates/susanoo-ruby     Ruby classes written in Rust (magnus), typed data and
 
 The workspace members are `susanoo-core`, `susanoo-app`, `susanoo-render`,
 `susanoo-audio`, `susanoo-movie`, `susanoo-font`, `susanoo-input`, `rgss`,
-`rmarshal`, `susanoo-ruby` and `susanoo-scene` (`Cargo.toml`). There is no UI
-crate: the egui library, the winit loop and the desktop application were removed
-by the engine-only cutover.
+`rmarshal`, `susanoo-ruby`, `susanoo-scene` and `susanoo-libretro`
+(`Cargo.toml`). There is no UI crate: the egui library, the winit loop and the
+desktop application were removed by the engine-only cutover.
+
+`susanoo-libretro` is not part of the Android application: it is the same engine
+built as a libretro core (`libsusanoo_libretro.so`, `docs/libretro.md`) for
+PokeDaisy's PC game screen, with no JNI and software pictures.
 
 ### Rules of the architecture
 
@@ -111,6 +115,12 @@ itself is never touched from the engine's thread.
 One engine runs per process: the Ruby VM and the tables are made once. A second
 `nativeStart` in the same process answers `START_ALREADY_RAN`, and the host
 restarts its `:engine` process for another game.
+
+A host with no surface can still pull the engine's frames: `frame_sink.rs` hands
+every presented picture to a sink and lets the sink decide when the render
+thread goes on. The libretro core uses it to make one `retro_run` one frame
+(`docs/libretro.md`); the Android application installs no sink and is
+unaffected.
 
 Input enters through the same queue (`window::post_event`, read by
 `event_loop.rs`): the host translates its key, pointer and pad events, and the

@@ -67,9 +67,18 @@ pub(crate) fn publish() {
         return;
     }
     let mut rgba = Vec::new();
+    let started = std::time::Instant::now();
     let Some((width, height)) = crate::render::capture_screen_rgba(&mut rgba) else {
         return;
     };
+    // `SUSANOO_FRAME_TIMING=1` (or `debug.susanoo.frame_timing` on Android):
+    // what the readback costs, per frame. Off by default.
+    if crate::render::setting("frame_timing").is_some() {
+        crate::host::log(&format!(
+            "frame: readback of {width}x{height} took {:?}",
+            started.elapsed()
+        ));
+    }
     let sink = slot();
     if let Some(sink) = sink.as_ref() {
         sink(width, height, &rgba);
