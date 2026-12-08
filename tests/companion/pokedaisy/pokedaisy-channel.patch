@@ -1,0 +1,67 @@
+--- a/linux/pc_games/pokedaisy_companion.rb
++++ b/linux/pc_games/pokedaisy_companion.rb
+@@ -9,12 +9,17 @@
+ #   24  .  payload: JSON (hand-written encoder: the sandbox may have no json library)
+ # Every name in it is the game's own (its PBS data, in the game's language), so the host draws them as they are.
+ # Nothing here writes game state: it only reads.
++#
++# Susanoo's app channel (SusanooCompanionChannel, when the app defines it on this protocol) takes the place of the
++# mailbox: the snapshot is handed over with a call, and the companion's picks come back as a typed value, taken each
++# frame. Without it (the libretro core, the desktop) the mailbox is written as before.
+ 
+ module PokeDaisyCompanion
+   CAPACITY = 256 * 1024
+   HEADER = 24
+   EVERY = 15 # frames between snapshots (4 a second at 60 fps)
+   VERSION = 9
++  CHANNEL_PROTOCOL = 1 # SusanooCompanionChannel.protocol must be this; otherwise the mailbox is used
+   # Essentials' stat keys, in the order "stats" sends them.
+   STAT_KEYS = [:HP, :ATTACK, :DEFENSE, :SPECIAL_ATTACK, :SPECIAL_DEFENSE, :SPEED]
+   # A battler's stat stages, in the order the companion keeps them (its battle stats, then accuracy and evasion).
+@@ -330,9 +335,38 @@
+     4.times { |i| b.setbyte(off + i, (v >> (8 * i)) & 0xFF) }
+   end
+ 
++  # Susanoo's app channel: defined by the app before this preload, on CHANNEL_PROTOCOL. Asked once per VM.
++  def self.channel?
++    return @channel unless @channel.nil?
++    @channel = defined?(::SusanooCompanionChannel) && ::SusanooCompanionChannel.protocol == CHANNEL_PROTOCOL
++  rescue Exception
++    @channel = false
++  end
++
++  # The game's frame counter: the snapshot's "frame", and the clock the channel's pick TTL counts.
++  def self.game_frame
++    Graphics.frame_count
++  rescue Exception
++    0
++  end
++
++  # The companion's pick from the channel, taken on this (the game's) thread: a typed value, handed to request() as the
++  # companion's own pick was. Nothing is evaluated; a refused or missing pick is nil.
++  def self.take_channel_pick
++    pick = ::SusanooCompanionChannel.take_action(game_frame, battle&.object_id, menu)
++    request(pick[:kind], pick[:index]) if pick
++  rescue Exception
++    nil
++  end
++
+   def self.publish(data)
+     return if data == @last # nothing new: the host's read finds the same sequence number
+     @last = data
++    if channel?
++      # The snapshot as it is, with the typed context the channel checks a pick against (the battle's id, the menu).
++      ::SusanooCompanionChannel.publish(data, CHANNEL_PROTOCOL, game_frame, battle&.object_id, menu)
++      return
++    end
+     b = buffer
+     s = data.b
+     s = s[0, CAPACITY] if s.bytesize > CAPACITY
+@@ -669,6 +703,7 @@
+     hook_map_menu
+     hook_pad_cancel
+     hook_speedup
++    take_channel_pick if channel?
+     return if @frame % EVERY != 0
+     publish(j(snapshot))
+   rescue Exception => e

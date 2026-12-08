@@ -12,6 +12,9 @@
 //! errors), and a game without `$Trainer` simply publishes nothing.
 //!
 //! A game is never written to: the script is the app's, evaluated from memory.
+//! An app may opt into a different preload (PokeDaisy's extractor) and the typed
+//! channel it uses instead of this module's Hash: `channel.rs` and
+//! `docs/companion-channel.md`. Without the opt-in, nothing here changes.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -20,8 +23,34 @@ use magnus::rb_sys::AsRawValue;
 use magnus::value::ReprValue;
 use magnus::{RArray, RHash, RString, Ruby, Value};
 
+pub mod abi;
+pub mod channel;
+mod channel_ruby;
+
 /// The script the VM evaluates once, before the game's `rgss_main` block.
 const SCRIPT: &str = include_str!("companion.rb");
+
+/// The app's PokeDaisy preload, if the app opted in: evaluated in place of the
+/// launcher's script, after the channel module is defined (`channel_ruby.rs`).
+static POKEDAISY_PRELOAD: Mutex<Option<String>> = Mutex::new(None);
+
+/// Opts the next VM into the PokeDaisy channel: `source` is the app-owned,
+/// trusted preload (PokeDaisy's extractor) and replaces the launcher's companion
+/// for that VM. Without it nothing changes: the launcher's companion runs as it
+/// always did. Called by the host before the game starts.
+pub fn enable_pokedaisy_preload(source: String) {
+    *POKEDAISY_PRELOAD
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = Some(source);
+}
+
+/// The preload the app opted into, if any.
+fn pokedaisy_preload() -> Option<String> {
+    POKEDAISY_PRELOAD
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+}
 
 /// The panel's answer to the battle question the game is waiting on, as
 /// `"command:2"` or `"move:1"`. Read once by the game's own wait loop.
@@ -38,12 +67,26 @@ static ANNOUNCED: OnceLock<()> = OnceLock::new();
 /// the game's main block; the script itself refuses to hook `Graphics.update`
 /// twice, so a reload installs nothing new.
 pub fn install(ruby: &Ruby) -> Result<(), String> {
+    if let Some(source) = pokedaisy_preload() {
+        return install_pokedaisy(ruby, &source);
+    }
     define_host(ruby).map_err(|error| format!("the companion module: {error}"))?;
     ruby.eval::<Value>(SCRIPT)
         .map(|_| {
             crate::host::log("companion: installed");
         })
         .map_err(|error| format!("the companion script: {error}"))
+}
+
+/// The opted-in path: `SusanooCompanionChannel` first, then the app's preload
+/// that uses it. The launcher's `SusanooHost` and its script stay out of this VM.
+fn install_pokedaisy(ruby: &Ruby, source: &str) -> Result<(), String> {
+    channel_ruby::define(ruby).map_err(|error| format!("the channel module: {error}"))?;
+    ruby.eval::<Value>(source)
+        .map(|_| {
+            crate::host::log("companion: the PokeDaisy preload installed");
+        })
+        .map_err(|error| format!("the PokeDaisy preload: {error}"))
 }
 
 /// `SusanooHost.publish(hash)`: the game's snapshot, as JSON and a new version.
@@ -130,6 +173,7 @@ pub fn clear() {
     *ACTION.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
     *SNAPSHOT.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
     VERSION.store(0, std::sync::atomic::Ordering::Relaxed);
+    channel::shared().clear();
 }
 
 /// A Ruby value as JSON: strings, numbers, booleans, arrays and hashes of them.
@@ -195,8 +239,13 @@ fn to_json(ruby: &Ruby, value: Value) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
+    /// Both tests below use the launcher's statics, which are process-wide: the
+    /// test harness runs them in parallel unless they take turns.
+    static TURNS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn an_action_is_only_taken_while_a_battle_waits_for_one() {
+        let _turn = TURNS.lock().unwrap_or_else(|poison| poison.into_inner());
         clear();
         assert!(!set_action("command", 0), "no game is waiting");
         // A published snapshot without a battle question refuses it too: the tap
@@ -212,6 +261,7 @@ mod tests {
 
     #[test]
     fn a_missing_snapshot_is_none_and_a_new_run_clears_the_old_one() {
+        let _turn = TURNS.lock().unwrap_or_else(|poison| poison.into_inner());
         clear();
         assert!(latest().is_none());
         *SNAPSHOT.lock().unwrap() = Some("{}".to_string());
