@@ -981,6 +981,39 @@ fn a_request_is_taken_and_answered_through_the_channel() {
 }
 
 #[test]
+fn any_code_in_range_crosses_the_channel_with_its_argument() {
+    let now = Instant::now();
+    let mut channel = Channel::new();
+    channel.take_request(now);
+    // The well-known codes and a host's own one: the core carries each with its
+    // argument and leaves the meaning to the host's preload.
+    for (code, arg) in [
+        (request::SAVE, 0),
+        (request::FLY, 12),
+        (request::WILD, 1),
+        (request::MAX, 0),
+        (777, -3),
+    ] {
+        let id = channel.request(code, arg, now).expect("queued");
+        let taken = channel.take_request(now).expect("the game takes it");
+        assert_eq!((taken.id, taken.request, taken.arg), (id, code, arg));
+        assert!(channel.answer_request(id, request::OK, now));
+        assert_eq!(
+            channel.request_result(id, now),
+            Status::Answered(request::OK)
+        );
+    }
+    // 0 and above the maximum are outside the protocol.
+    for outside in [0, request::MAX + 1, u32::MAX] {
+        assert_eq!(
+            channel.request(outside, 0, now),
+            Err(RequestRefusal::Unknown),
+            "code {outside} is outside 1..=MAX"
+        );
+    }
+}
+
+#[test]
 fn a_new_run_forgets_a_request_and_its_id_is_never_reused() {
     let now = Instant::now();
     let mut channel = Channel::new();

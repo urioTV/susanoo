@@ -419,7 +419,7 @@ impl Channel {
     /// Queues one request for the game (`request.rs`): the host asks the game to
     /// do something through its own routine, and the answer names the returned
     /// id. Refused while another is queued or taken, before the preload took one
-    /// at all, and for a code this protocol does not have.
+    /// at all, and for a code outside `1..=request::MAX`.
     pub fn request(&mut self, request: u32, arg: i32, now: Instant) -> Result<u64, RequestRefusal> {
         self.requests.request(request, arg, now)
     }

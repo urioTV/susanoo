@@ -24,7 +24,7 @@ game. Nothing game-specific is re-implemented in Rust.
 | `crates/susanoo-app/src/companion.rs` | `enable_pokedaisy_preload`, the opt-in branch of `install`, `clear` |
 | `crates/susanoo-app/tests/companion_abi.rs` | Rust: the C-ABI (atomic read, tokened picks, async reads) |
 | `crates/susanoo-app/tests/companion_channel_vm.rs` | Rust: the Ruby glue in a real VM (one test; one VM per process) |
-| `crates/susanoo-app/tests/companion_request_abi.rs` | Rust: the request C-ABI end to end (queue, busy, take, answer, expiry, new run, all three codes) |
+| `crates/susanoo-app/tests/companion_request_abi.rs` | Rust: the request C-ABI end to end (queue, busy, take, answer, expiry, new run, every code in range) |
 | `crates/susanoo-app/tests/companion_request_vm.rs` | Rust: `take_request`/`answer_request` in a real VM (one test; one VM per process) |
 | `crates/susanoo-app/tests/companion_fixtures.rs` | Rust: the snapshots the preload emits on each variant, through the channel |
 | `crates/susanoo-app/tests/companion_launcher_vm.rs` | Rust: without the opt-in, the launcher's companion installs as before |
@@ -140,22 +140,39 @@ the engine (`ruby_host.rs`): the libretro shim in the sibling worktree
 Magnus module, as the launcher does. A C game-side entry would have no consumer, so
 it is not part of the ABI.
 
-## Requests: asking the game to save, heal or open its PC
+## Requests: asking the game to do something
 
-A **request** is the one thing the host asks the game to *do*. Three codes so far,
-all carried the same way and all run by **the game's own Ruby**, at a moment it
-chooses:
+A **request** is the one thing the host asks the game to *do*: save, heal, fly, use a
+Repel, or any other field action the host and its preload agree on. It is one code
+plus one integer argument, carried the same way for every code and run by **the
+game's own Ruby**, at a moment it chooses.
 
-| Code | Constant | The host asks for | Essentials' own routine (the host's choice) |
-|---|---|---|---|
-| `1` | `SUSANOO_COMPANION_REQUEST_SAVE` | a save | `Game.save` on v20+, `pbSave` on older ones |
-| `2` | `SUSANOO_COMPANION_REQUEST_HEAL` | the party healed | `pbHealAll` / `$player.heal_party` |
-| `3` | `SUSANOO_COMPANION_REQUEST_PC` | the game's own Pokémon storage PC, opened on the field | `pbPokeCenterPC` |
+The **core transports any code in `1..=SUSANOO_COMPANION_REQUEST_MAX` (1023)**, with
+its argument unchanged, and never interprets either. `0` and anything above the
+maximum are refused `-3 BAD_CODE`. The meanings belong to the host and to the
+preload it ships: a new field action is a line in the host and a line in its
+preload, never a new Susanoo release.
 
-The right column is the **host's** knowledge, not Susanoo's. The core validates that
-a code is one of the three and transports it with its id and its answer; it never
-learns what SAVE, HEAL or PC means, and a code outside the table is refused
-`-3 BAD_CODE`. A save request is deliberately not an emulator save state
+The well-known codes are the ones the PokeDaisy host uses. They are documentation
+for the core: nothing in Susanoo branches on them.
+
+| Code | Constant | The host asks for | `arg` | Essentials' own routine (the host's choice) |
+|---|---|---|---|---|
+| `1` | `SUSANOO_COMPANION_REQUEST_SAVE` | a save | 0 (unused) | `Game.save` on v20+, `pbSave` on older ones |
+| `2` | `SUSANOO_COMPANION_REQUEST_HEAL` | the party healed | 0 (unused) | `pbHealAll` / `$player.heal_party` |
+| `3` | `SUSANOO_COMPANION_REQUEST_PC` | the game's own Pokémon storage PC, opened on the field | 0 (unused) | `pbPokeCenterPC` |
+| `4` | `SUSANOO_COMPANION_REQUEST_FLY` | a flight to a destination | the destination id (the host's convention) | the game's own fly routine |
+| `5` | `SUSANOO_COMPANION_REQUEST_FLASH` | the field lit up with Flash | 0 (unused) | the game's own Flash routine |
+| `6` | `SUSANOO_COMPANION_REQUEST_REPEL` | a Repel used | 0 (unused) | the game's own Repel routine |
+| `7` | `SUSANOO_COMPANION_REQUEST_BIKE` | the bicycle mounted or put away | 0 (unused) | the game's own bike routine |
+| `8` | `SUSANOO_COMPANION_REQUEST_ROD` | the fishing rod used | 0 (unused) | the game's own rod routine |
+| `9` | `SUSANOO_COMPANION_REQUEST_WILD` | wild encounters turned on or off | 1 on, 0 off | the game's own encounter switch |
+| `10`..`1023` | — | whatever the host and its preload agree on | the host's | the host's |
+
+The right column and the well-known codes above `3` are the **host's** knowledge,
+not Susanoo's. The core checks that a code is in range and transports it with its id
+and its answer; it never learns what SAVE, FLY or WILD means, and it never reads the
+argument. A save request is deliberately not an emulator save state
 (`retro_serialize` was reverted): the file the game writes is the game's, with its
 own correctness rules. Susanoo carries the request, the id and the number the game
 answered with, and nothing else.
@@ -177,8 +194,9 @@ SusanooCompanionChannel.answer_request(id, code)
 
 `take_request` is called every frame from the preload's `Graphics.update` hook, as
 `take_action` is; it returns `nil` when there is nothing to take, and it never
-raises. The `request` it hands over is one of the three codes above. A request is
-taken once. `answer_request` must be given the id it took; the game's codes are
+raises. The `request` it hands over is the code the host queued — the well-known one
+from the table, or any other in `1..=1023` — with its argument unchanged. A request
+is taken once. `answer_request` must be given the id it took; the game's codes are
 `0` OK, `-1` NOT_NOW (not on the field, busy — retry), `-2` UNSUPPORTED (the game
 has no such routine) and `-3` FAILED (the routine raised or returned false). `-4`
 is the core's own and is refused from Ruby.
@@ -186,10 +204,18 @@ is the core's own and is refused from Ruby.
 ### Host side: queueing one and reading the answer (C-ABI, any thread, no Ruby)
 
 ```c
-#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* the game saves through its own routine */
-#define SUSANOO_COMPANION_REQUEST_HEAL 2u   /* the game heals the party through its own routine */
-#define SUSANOO_COMPANION_REQUEST_PC 3u     /* the game opens its own Pokémon storage PC */
-/* arg is reserved for every kind: pass 0. */
+#define SUSANOO_COMPANION_REQUEST_MAX 1023u /* the largest code the protocol carries */
+#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* the game saves through its own routine; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_HEAL 2u   /* the game heals the party through its own routine; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_PC 3u     /* the game opens its own Pokémon storage PC; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_FLY 4u    /* the game flies the player to the destination in arg */
+#define SUSANOO_COMPANION_REQUEST_FLASH 5u  /* the game lights the field up with Flash; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_REPEL 6u  /* the game uses a Repel; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_BIKE 7u   /* the game mounts or puts away the bicycle; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_ROD 8u    /* the game uses the fishing rod; arg unused, 0 */
+#define SUSANOO_COMPANION_REQUEST_WILD 9u   /* the game turns wild encounters on (arg 1) or off (0) */
+/* Any other code in 1..=SUSANOO_COMPANION_REQUEST_MAX is carried the same way;
+ * the argument is carried verbatim for every code and never read by the core. */
 
 #define SUSANOO_COMPANION_REQUEST_ACCEPTED 0     /* queued: *out_id written */
 #define SUSANOO_COMPANION_REQUEST_BUSY (-40)     /* one is queued/taken, unanswered */
@@ -208,12 +234,13 @@ int32_t susanoo_companion_request(uint32_t request, int32_t arg, uint64_t *out_i
 int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 ```
 
-- **`request`** queues one request of any of the three kinds and writes a fresh,
-  non-zero id. Results: `0` queued; `-2` a null `out_id`; `-3` a request code this
-  protocol does not have; `-40` another request is queued or taken and unanswered;
+- **`request`** queues one request of any code in `1..=SUSANOO_COMPANION_REQUEST_MAX`
+  (the well-known ones or the host's own) and writes a fresh,
+  non-zero id. Results: `0` queued; `-2` a null `out_id`; `-3` `0` or a code above
+  the maximum; `-40` another request is queued or taken and unanswered;
   `-42` the game never took a request this run, so its preload does not support
   requests. A request is *not* treated as "there is a game running": that is what
-  the snapshot is for. The rules below are the same for every kind.
+  the snapshot is for. The rules below are the same for every code.
 - **`request_result`** reports how it stands: `1` pending (queued, or taken and
   running), `0` answered with `*out_code` written (one of the `ANSWER_*` codes —
   the game's own, or the core's `-4`), `-41` an id that is not the latest (a newer
@@ -234,13 +261,15 @@ int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 
 ### A reference preload snippet (the HOST's code, not Susanoo's)
 
-What SAVE, HEAL and PC mean is decided here, in the host's Ruby, and nowhere else.
-This is the shape a PokeDaisy preload would use: take a request every frame, refuse
-when the game is not on the field, call the game's own routine for the code, then
-answer with the game's result.
+What SAVE, HEAL and PC mean is decided here, in the host's Ruby, and nowhere else —
+and the same goes for FLY, FLASH, REPEL, BIKE, ROD, WILD and every code above them:
+the core carries any code in range, so a new field action is a case in `routine_for`
+below and a button in the host. This is the shape a PokeDaisy preload would use: take
+a request every frame, refuse when the game is not on the field, call the game's own
+routine for the code, then answer with the game's result.
 
 ```ruby
-# PokeDaisy's preload, not Susanoo. HOST code: the three request codes and the
+# PokeDaisy's preload, not Susanoo. HOST code: the request codes and the
 # routine each one runs are this file's business, not the channel's. Included for
 # illustration; not applied by this repository and not part of the contract.
 module PokeDaisyRequests
@@ -336,7 +365,7 @@ end
 # The preload's existing Graphics.update wrapper calls PokeDaisyRequests.tick.
 ```
 
-Rules the snippet keeps, which any preload must keep for every kind: answer with the
+Rules the snippet keeps, which any preload must keep for every code: answer with the
 id `take_request` returned (in that frame for a routine that returns at once, when it
 returns for one that runs a scene, as PC does), never take twice, answer `-2` when
 the game has no such routine rather than raising, and answer `-3` for a raised or
@@ -465,10 +494,12 @@ they opt in, so the mailbox stays their transport until a build opts in.
   binding that cannot give one must pass nil and gets no picks (safe).
 - **Requests are new and unexercised by a game.** `request.rs`, the two C
   functions and the two Ruby methods are unit- and VM-tested (queue, busy,
-  unknown, expiry, answer, new run, and all three codes SAVE/HEAL/PC crossing both
-  ways) and the C header compiles against the library, but no Essentials game has
+  unknown, expiry, answer, new run, a code at each end of the range, `0` and
+  `MAX + 1` refused, FLY's destination and WILD's flag crossing both ways) and the
+  C header compiles against the library, but no Essentials game has
   answered a request: the snippet above is documented, not run. The fixture in
-  `tests/pokedaisy` answers a SAVE only; HEAL and PC have no fixture at all.
+  `tests/pokedaisy` answers a SAVE only; HEAL, PC and the field codes above them
+  have no fixture at all.
 - **`-42` before the game's first frame.** The "a taker exists" flag is set by the
   preload's first `take_request` of the run, which is a frame hook. A host that
   requests a save before the game has run one frame is told `-42`; ask once the

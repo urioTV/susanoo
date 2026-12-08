@@ -18,8 +18,9 @@
  * SUSANOO_COMPANION_MAX_SNAPSHOT_BYTES of JSON) and one pending pick.
  *
  * Requests are the other direction: susanoo_companion_request queues one thing the
- * host asks the game to do (save itself, heal the party, open the PC), and
- * susanoo_companion_request_result reports the game's own answer code for it. One
+ * host asks the game to do (save itself, heal the party, fly to a destination, or any
+ * action the host and its preload agree on), and susanoo_companion_request_result
+ * reports the game's own answer code for it. One
  * request at a time; every accepted one has a fresh id; a request the game does not
  * take within ten seconds (wall clock) is answered SUSANOO_COMPANION_ANSWER_EXPIRED by
  * the core. Susanoo never runs the routine: the game's preload does, in Ruby, on the
@@ -50,7 +51,7 @@ extern "C" {
 
 /* Argument errors, both functions. */
 #define SUSANOO_COMPANION_BAD_ARGUMENT (-2) /* a required pointer is null, or a battler/menu code is out of range */
-#define SUSANOO_COMPANION_BAD_CODE (-3)     /* a pick's kind or menu is not a protocol value */
+#define SUSANOO_COMPANION_BAD_CODE (-3)     /* a pick's kind or menu is not a protocol value, or a request code is outside 1..MAX */
 #define SUSANOO_COMPANION_PANIC (-100)      /* an internal panic (never unwound) */
 
 /* susanoo_companion_submit results: 0 accepted, or one of these refusals. */
@@ -86,11 +87,25 @@ extern "C" {
  * Requests: the one thing the host asks the game to do. The game's own routine runs it
  * inside the preload (on the game thread); Susanoo only carries the request and the
  * number the game answered with. The meaning of a request is the host's business, not
- * this library's: the core validates the code and transports it, nothing more.
+ * this library's: the core checks that the code is in range and transports it, nothing
+ * more. So a new field action needs no new Susanoo release: the host picks a code and
+ * its preload implements it.
+ *
+ * Any code in 1..SUSANOO_COMPANION_REQUEST_MAX is accepted and carried unchanged,
+ * together with its argument. 0 and anything above the maximum are refused with
+ * SUSANOO_COMPANION_BAD_CODE. The codes below are the ones the well-known hosts use;
+ * they are documentation for the core, which never interprets a code or an argument.
  */
-#define SUSANOO_COMPANION_REQUEST_SAVE 1u /* the game saves through its own routine; arg is reserved, pass 0 */
-#define SUSANOO_COMPANION_REQUEST_HEAL 2u  /* the game heals the party through its own routine (e.g. Essentials' pbHealAll / $player.heal_party) */
-#define SUSANOO_COMPANION_REQUEST_PC 3u    /* the game opens its own Pokémon storage PC on the field (e.g. Essentials' pbPokeCenterPC) */
+#define SUSANOO_COMPANION_REQUEST_MAX 1023u /* the largest request code the protocol carries */
+#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* the game saves through its own routine; arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_HEAL 2u   /* the game heals the party through its own routine (e.g. Essentials' pbHealAll / $player.heal_party); arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_PC 3u     /* the game opens its own Pokémon storage PC on the field (e.g. Essentials' pbPokeCenterPC); arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_FLY 4u    /* the game flies the player to the destination named by arg (the destination id is the host's convention) */
+#define SUSANOO_COMPANION_REQUEST_FLASH 5u  /* the game lights the field up with Flash; arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_REPEL 6u  /* the game uses a Repel; arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_BIKE 7u   /* the game mounts or dismounts the bicycle; arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_ROD 8u    /* the game uses the fishing rod; arg unused, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_WILD 9u   /* the game turns wild encounters on (arg 1) or off (arg 0) */
 
 /* susanoo_companion_request results: 0 queued (*out_id is written), or these. */
 #define SUSANOO_COMPANION_REQUEST_ACCEPTED 0  /* queued: *out_id names it */
@@ -153,11 +168,14 @@ int32_t susanoo_companion_read(uint64_t after_seq, uint8_t *buf, size_t cap,
 int32_t susanoo_companion_submit(const SusanooCompanionPick *pick);
 
 /*
- * Queues one request for the game and writes its non-zero id to *out_id. The game's
+ * Queues one request for the game and writes its non-zero id to *out_id. Any code in
+ * 1..SUSANOO_COMPANION_REQUEST_MAX is accepted and carried verbatim with its arg (FLY
+ * carries a destination id, WILD 0 or 1, the rest ignore it); what a code means is the
+ * host's and its preload's agreement, never this library's. The game's
  * preload takes it on its own thread (SusanooCompanionChannel.take_request) and answers
  * it with its own code (answer_request); read that with susanoo_companion_request_result.
  * Returns SUSANOO_COMPANION_REQUEST_ACCEPTED, SUSANOO_COMPANION_BAD_ARGUMENT (NULL
- * out_id), SUSANOO_COMPANION_BAD_CODE (a request this protocol lacks),
+ * out_id), SUSANOO_COMPANION_BAD_CODE (a code outside 1..SUSANOO_COMPANION_REQUEST_MAX),
  * SUSANOO_COMPANION_REQUEST_BUSY, SUSANOO_COMPANION_REQUEST_NO_GAME or
  * SUSANOO_COMPANION_PANIC. A request not taken within ten seconds (wall clock, so a
  * frozen game expires too) is answered SUSANOO_COMPANION_ANSWER_EXPIRED by the core.

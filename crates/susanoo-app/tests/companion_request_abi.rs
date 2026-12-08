@@ -12,8 +12,9 @@
 use std::time::Instant;
 
 use susanoo::companion::abi::{
-    BAD_ARGUMENT, BAD_CODE, PANIC, REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY, REQUEST_HEAL,
-    REQUEST_NO_GAME, REQUEST_PC, REQUEST_PENDING, REQUEST_SAVE, REQUEST_UNKNOWN,
+    BAD_ARGUMENT, BAD_CODE, PANIC, REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BIKE, REQUEST_BUSY,
+    REQUEST_FLASH, REQUEST_FLY, REQUEST_HEAL, REQUEST_MAX, REQUEST_NO_GAME, REQUEST_PC,
+    REQUEST_PENDING, REQUEST_REPEL, REQUEST_ROD, REQUEST_SAVE, REQUEST_UNKNOWN, REQUEST_WILD,
     susanoo_companion_protocol, susanoo_companion_request, susanoo_companion_request_result,
 };
 use susanoo::companion::channel;
@@ -22,9 +23,14 @@ use susanoo::companion::request::{EXPIRED, FAILED, NOT_NOW, OK, REQUEST_TTL, UNS
 /// Queues `kind` (with its reserved argument 0) through the C ABI; the code and
 /// the id it wrote.
 fn request(kind: u32) -> (i32, u64) {
+    request_with(kind, 0)
+}
+
+/// Queues `kind` with `arg` through the C ABI; the code and the id it wrote.
+fn request_with(kind: u32, arg: i32) -> (i32, u64) {
     let mut id = 0u64;
     // SAFETY: `id` is a valid local for the call.
-    let code = unsafe { susanoo_companion_request(kind, 0, &mut id) };
+    let code = unsafe { susanoo_companion_request(kind, arg, &mut id) };
     (code, id)
 }
 
@@ -39,7 +45,14 @@ fn result(id: u64) -> (i32, i32) {
 #[test]
 fn the_c_abi_queues_one_request_and_reports_the_games_answer() {
     assert_eq!(susanoo_companion_protocol(), channel::PROTOCOL, "unchanged");
-    assert_eq!((REQUEST_SAVE, REQUEST_HEAL, REQUEST_PC), (1, 2, 3));
+    assert_eq!(
+        (REQUEST_SAVE, REQUEST_HEAL, REQUEST_PC),
+        (1, 2, 3),
+        "the well-known codes keep their numbers"
+    );
+    assert_eq!((REQUEST_FLY, REQUEST_FLASH, REQUEST_REPEL), (4, 5, 6));
+    assert_eq!((REQUEST_BIKE, REQUEST_ROD, REQUEST_WILD), (7, 8, 9));
+    assert_eq!(REQUEST_MAX, 1023, "the largest code the protocol carries");
     assert_eq!(
         (REQUEST_BUSY, REQUEST_UNKNOWN, REQUEST_NO_GAME),
         (-40, -41, -42)
@@ -55,13 +68,13 @@ fn the_c_abi_queues_one_request_and_reports_the_games_answer() {
     let code = unsafe { susanoo_companion_request(REQUEST_SAVE, 0, std::ptr::null_mut()) };
     assert_eq!(code, BAD_ARGUMENT);
     let mut id = 7u64;
-    // SAFETY: `id` is a valid local; the request codes are the unknown ones.
-    for unknown in [0u32, 4, u32::MAX] {
-        let code = unsafe { susanoo_companion_request(unknown, 0, &mut id) };
+    // SAFETY: `id` is a valid local; 0 and anything above the maximum are out of range.
+    for outside in [0u32, REQUEST_MAX + 1, 100_000, u32::MAX] {
+        let code = unsafe { susanoo_companion_request(outside, 0, &mut id) };
         assert_eq!(
             (code, id),
             (BAD_CODE, 7),
-            "code {unknown} is not in this protocol and writes nothing"
+            "code {outside} is outside 1..=REQUEST_MAX and writes nothing"
         );
     }
     // SAFETY: a null answer pointer is what this checks.
@@ -145,21 +158,36 @@ fn the_c_abi_queues_one_request_and_reports_the_games_answer() {
     assert_eq!(result(fourth), (REQUEST_ANSWERED, OK));
 
     // HEAL and PC are transported exactly like SAVE: same queue, same busy rule,
-    // same answer codes. The core hands the code over and never interprets it.
-    for kind in [REQUEST_HEAL, REQUEST_PC] {
-        let (code, id) = request(kind);
-        assert_eq!(code, REQUEST_ACCEPTED, "kind {kind} queued");
-        assert!(id > fourth, "ids keep counting across kinds");
+    // same answer codes. So is every other code in range, up to the maximum, with
+    // its argument: the core hands the code over and never interprets it.
+    let mut previous = fourth;
+    for (kind, arg, code) in [
+        (REQUEST_HEAL, 0, 2),
+        (REQUEST_PC, 0, 3),
+        (REQUEST_FLY, 12, 4),
+        (REQUEST_FLASH, 0, 5),
+        (REQUEST_REPEL, 0, 6),
+        (REQUEST_BIKE, 0, 7),
+        (REQUEST_ROD, 0, 8),
+        (REQUEST_WILD, 1, 9),
+        (REQUEST_MAX, 0, 1023),
+        (500, -7, 500),
+    ] {
+        let (queued, id) = request_with(kind, arg);
+        assert_eq!(queued, REQUEST_ACCEPTED, "kind {code} queued");
+        assert!(id > previous, "ids keep counting across kinds");
         assert_eq!(result(id), (REQUEST_PENDING, i32::MIN));
         let taken = channel::shared().take_request(Instant::now());
         assert_eq!(
             taken.map(|pending| (pending.id, pending.request, pending.arg)),
-            Some((id, kind, 0)),
-            "the code and its reserved argument cross verbatim"
+            Some((id, code, arg)),
+            "the code and its argument cross verbatim"
         );
         assert!(channel::shared().answer_request(id, NOT_NOW, Instant::now()));
         assert_eq!(result(id), (REQUEST_ANSWERED, NOT_NOW));
+        previous = id;
     }
+    assert!(previous > fourth, "every kind took a fresh id");
 
     // A panic inside a body would come back as PANIC, never as an unwind; the
     // bodies above do not panic, so this only pins the constant the header names.

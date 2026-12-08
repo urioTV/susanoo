@@ -1,12 +1,12 @@
-//! The host's requests to the game: "save yourself", "heal the party", "open the
-//! PC", through the game's own routines.
+//! The host's requests to the game: "save yourself", "heal the party", "fly to
+//! this map", through the game's own routines.
 //!
 //! Everything else in the channel runs one way: the game publishes snapshots and
 //! takes picks. A *request* is the host asking the game to do one thing, and the
 //! answer is the game's own: the number its routine returned. Nothing here knows
-//! what a save, a heal or a PC is — what those codes mean in Essentials lives in
+//! what a save, a heal or a flight is — what a code means in Essentials lives in
 //! the host's preload (`docs/companion-channel.md`), never in Susanoo: this module
-//! only validates the codes and carries them.
+//! only checks the code is in range ([`carried`]) and carries it.
 //!
 //! # Rules
 //!
@@ -37,20 +37,43 @@
 
 use std::time::{Duration, Instant};
 
-/// The request kinds (the C-ABI's `SUSANOO_COMPANION_REQUEST_*`): the game saves
-/// through its own save routine.
+/// The largest request code the protocol carries (the C-ABI's
+/// `SUSANOO_COMPANION_REQUEST_MAX`). Any code in `1..=MAX` is transported; the
+/// meanings up to [`WILD`] are the well-known ones below, and everything above
+/// them is the host's and its preload's to agree on.
+pub const MAX: u32 = 1023;
+
+// The well-known request codes (the C-ABI's `SUSANOO_COMPANION_REQUEST_*`). They
+// are documentation for the core: it never interprets any of them, it only carries
+// the code and its argument to the host's preload.
+
+/// The game saves through its own save routine; `arg` is unused (pass 0).
 pub const SAVE: u32 = 1;
 /// The game heals the party through its own routine (the host's preload decides
-/// which: Essentials' `pbHealAll` / `$player.heal_party`).
+/// which: Essentials' `pbHealAll` / `$player.heal_party`); `arg` unused (0).
 pub const HEAL: u32 = 2;
 /// The game opens its own Pokémon storage PC on the field (Essentials'
-/// `pbPokeCenterPC`).
+/// `pbPokeCenterPC`); `arg` unused (0).
 pub const PC: u32 = 3;
+/// The game flies the player to the destination `arg` names (the id is the
+/// host's convention), through its own fly routine.
+pub const FLY: u32 = 4;
+/// The game lights the field up with Flash; `arg` unused (0).
+pub const FLASH: u32 = 5;
+/// The game uses a Repel; `arg` unused (0).
+pub const REPEL: u32 = 6;
+/// The game mounts or dismounts the bicycle; `arg` unused (0).
+pub const BIKE: u32 = 7;
+/// The game uses the fishing rod; `arg` unused (0).
+pub const ROD: u32 = 8;
+/// The game turns wild encounters on (`arg` 1) or off (`arg` 0).
+pub const WILD: u32 = 9;
 
-/// Whether `request` is a kind this protocol carries. The kinds are data: the
-/// core validates the code and never interprets it.
-pub fn known(request: u32) -> bool {
-    matches!(request, SAVE | HEAL | PC)
+/// Whether `request` is a code this protocol carries: anything in `1..=MAX`.
+/// The codes are data: the core checks the range and never interprets a code, so
+/// a host and its preload can add a field action without a core release.
+pub fn carried(request: u32) -> bool {
+    matches!(request, 1..=MAX)
 }
 
 /// How long a queued request waits for the game to take it (wall clock).
@@ -78,16 +101,19 @@ fn answerable(code: i32) -> bool {
 pub struct Pending {
     /// Non-zero, fresh per request across runs: the answer names it.
     pub id: u64,
-    /// The request kind ([`SAVE`], [`HEAL`], [`PC`]).
+    /// The request code ([`SAVE`], [`FLY`], or one the host chose: any value in
+    /// `1..=MAX`).
     pub request: u32,
-    /// The kind's argument (reserved: every kind so far passes 0).
+    /// The code's argument, carried verbatim. Unused (0) for the codes that take
+    /// none; [`FLY`] carries the host's destination id and [`WILD`] 0 (off) or 1
+    /// (on). The core never reads it.
     pub arg: i32,
 }
 
 /// Why a request was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The request code is not one this protocol has.
+    /// The request code is outside `1..=MAX` (0, or above [`MAX`]).
     Unknown,
     /// The latest request is queued or taken and not yet answered.
     Busy,
@@ -163,7 +189,7 @@ impl Requests {
     /// Queues `request` (with its typed `arg`) for the game. `Ok(id)` is the
     /// fresh non-zero id the answer will name.
     pub fn request(&mut self, request: u32, arg: i32, now: Instant) -> Result<u64, Refusal> {
-        if !known(request) {
+        if !carried(request) {
             return Err(Refusal::Unknown);
         }
         if !self.taker {
@@ -267,14 +293,14 @@ mod tests {
     }
 
     #[test]
-    fn a_request_needs_a_known_code_and_a_taker() {
+    fn a_request_needs_a_code_in_range_and_a_taker() {
         let now = Instant::now();
         let mut requests = Requests::new();
         assert_eq!(requests.request(SAVE, 0, now), Err(Refusal::NoGame));
-        assert_eq!(requests.request(4, 0, now), Err(Refusal::Unknown));
+        assert_eq!(requests.request(MAX, 0, now), Err(Refusal::NoGame));
         game_takes(&mut requests, now);
         assert_eq!(requests.request(0, 0, now), Err(Refusal::Unknown));
-        assert_eq!(requests.request(4, 0, now), Err(Refusal::Unknown));
+        assert_eq!(requests.request(MAX + 1, 0, now), Err(Refusal::Unknown));
         assert_eq!(requests.request(SAVE, 0, now), Ok(1));
         assert_eq!(requests.latest.expect("queued").request.arg, 0);
         assert_eq!(
@@ -285,39 +311,51 @@ mod tests {
     }
 
     #[test]
-    fn the_three_codes_are_transported_and_an_unknown_one_is_not() {
+    fn any_code_in_range_is_transported_and_one_outside_it_is_not() {
         let now = Instant::now();
         let mut requests = Requests::new();
         game_takes(&mut requests, now);
+        // The well-known codes keep their numbers; the range's end is carried too,
+        // so a host and its preload can add a field action without a core release.
         assert_eq!((SAVE, HEAL, PC), (1, 2, 3));
-        for (kind, arg) in [(SAVE, 0), (HEAL, 0), (PC, 0)] {
-            let id = requests.request(kind, arg, now).expect("queued");
+        assert_eq!((FLY, FLASH, REPEL, BIKE, ROD, WILD), (4, 5, 6, 7, 8, 9));
+        assert_eq!(MAX, 1023);
+        for (code, arg) in [(SAVE, 0), (HEAL, 0), (PC, 0), (MAX, 0), (1000, 42)] {
+            let id = requests.request(code, arg, now).expect("queued");
             let taken = requests.take(now).expect("the game takes it");
-            assert_eq!((taken.id, taken.request, taken.arg), (id, kind, arg));
+            assert_eq!((taken.id, taken.request, taken.arg), (id, code, arg));
             assert!(requests.answer(id, OK, now));
             assert_eq!(requests.result(id, now), Status::Answered(OK));
         }
-        for unknown in [0, 4, u32::MAX] {
+        for outside in [0, MAX + 1, u32::MAX] {
             assert_eq!(
-                requests.request(unknown, 0, now),
+                requests.request(outside, 0, now),
                 Err(Refusal::Unknown),
-                "code {unknown} is not in this protocol"
+                "code {outside} is outside 1..=MAX"
             );
         }
     }
 
     #[test]
-    fn the_argument_is_reserved_but_carried_verbatim() {
+    fn the_argument_is_carried_verbatim() {
         let now = Instant::now();
         let mut requests = Requests::new();
         game_takes(&mut requests, now);
-        // The core does not interpret the argument; today's kinds all pass 0.
-        let id = requests.request(HEAL, 0, now).expect("queued");
-        assert_eq!(requests.take(now).expect("taken").arg, 0);
-        assert!(requests.answer(id, OK, now));
-        let id = requests.request(PC, 7, now).expect("queued");
-        assert_eq!(requests.take(now).expect("taken").arg, 7);
-        assert!(requests.answer(id, OK, now));
+        // The core never reads the argument: it is the code's business, and the
+        // well-known codes use it differently.
+        for (code, arg) in [
+            (HEAL, 0),
+            (PC, 7),
+            (FLY, 12),
+            (WILD, 1),
+            (WILD, 0),
+            (MAX, -5),
+        ] {
+            let id = requests.request(code, arg, now).expect("queued");
+            let taken = requests.take(now).expect("taken");
+            assert_eq!((taken.request, taken.arg), (code, arg));
+            assert!(requests.answer(id, OK, now));
+        }
     }
 
     #[test]

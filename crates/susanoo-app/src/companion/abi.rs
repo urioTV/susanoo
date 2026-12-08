@@ -11,8 +11,8 @@
 //! - [`susanoo_companion_submit`]: a pick, naming the token of the snapshot it
 //!   answers.
 //! - [`susanoo_companion_request`]: queues one typed request to the game ("save
-//!   yourself", "heal the party", "open the PC": `request.rs`) and returns its
-//!   id.
+//!   yourself", "fly to this map", or any code the host agrees on with its
+//!   preload: `request.rs`) and returns its id.
 //! - [`susanoo_companion_request_result`]: whether that request is still pending,
 //!   and the game's own answer code once it is not.
 //!
@@ -40,20 +40,38 @@ pub const READ_TOO_SMALL: i32 = 2;
 pub const READ_NONE: i32 = -1;
 /// A null pointer the call needs, or a `battler` / `menu` code out of range.
 pub const BAD_ARGUMENT: i32 = -2;
-/// A pick's kind or menu code is not one the protocol has.
+/// A pick's kind or menu code is not one the protocol has, or (for a request) a
+/// request code outside `1..=REQUEST_MAX`.
 pub const BAD_CODE: i32 = -3;
 /// A body panicked (never unwinds into the caller).
 pub const PANIC: i32 = -100;
 /// `susanoo_companion_submit`: the pick was accepted (it waits for the game).
 pub const SUBMIT_ACCEPTED: i32 = 0;
 
-/// The request kinds (`SUSANOO_COMPANION_REQUEST_*`): the game saves through its
-/// own save routine.
+/// The largest request code the protocol carries (`SUSANOO_COMPANION_REQUEST_MAX`):
+/// any code in `1..=REQUEST_MAX` is transported, whether or not it is one of the
+/// well-known ones below.
+pub const REQUEST_MAX: u32 = request::MAX;
+/// The request codes (`SUSANOO_COMPANION_REQUEST_*`), well-known ones: the game
+/// saves through its own save routine. `arg` unused (0).
 pub const REQUEST_SAVE: u32 = request::SAVE;
-/// The game heals the party through its own routine.
+/// The game heals the party through its own routine. `arg` unused (0).
 pub const REQUEST_HEAL: u32 = request::HEAL;
-/// The game opens its own Pokémon storage PC on the field.
+/// The game opens its own Pokémon storage PC on the field. `arg` unused (0).
 pub const REQUEST_PC: u32 = request::PC;
+/// The game flies the player to the destination `arg` names (the id is the host's
+/// convention).
+pub const REQUEST_FLY: u32 = request::FLY;
+/// The game lights the field up with Flash. `arg` unused (0).
+pub const REQUEST_FLASH: u32 = request::FLASH;
+/// The game uses a Repel. `arg` unused (0).
+pub const REQUEST_REPEL: u32 = request::REPEL;
+/// The game mounts or dismounts the bicycle. `arg` unused (0).
+pub const REQUEST_BIKE: u32 = request::BIKE;
+/// The game uses the fishing rod. `arg` unused (0).
+pub const REQUEST_ROD: u32 = request::ROD;
+/// The game turns wild encounters on (`arg` 1) or off (`arg` 0).
+pub const REQUEST_WILD: u32 = request::WILD;
 /// `susanoo_companion_request`: the request was queued; `*out_id` is its id.
 pub const REQUEST_ACCEPTED: i32 = 0;
 /// `susanoo_companion_request`: another request is queued or taken, unanswered.
@@ -203,18 +221,21 @@ pub unsafe extern "C" fn susanoo_companion_submit(pick: *const SusanooCompanionP
     })
 }
 
-/// Queues one typed request for the game — [`REQUEST_SAVE`], [`REQUEST_HEAL`] or
-/// [`REQUEST_PC`], each "through your own routine" — and writes its non-zero id
-/// to `out_id`.
+/// Queues one typed request for the game and writes its non-zero id to `out_id`.
+/// Any code in `1..=REQUEST_MAX` is accepted and carried as it is: [`REQUEST_SAVE`],
+/// [`REQUEST_HEAL`], [`REQUEST_PC`], [`REQUEST_FLY`], the other well-known ones, or
+/// a code the host and its preload agreed on. What a code means — and whether its
+/// `arg` is used (FLY carries a destination id, WILD 0 or 1) — is the host's
+/// business, not this library's.
 /// The game's preload takes it with `SusanooCompanionChannel.take_request` on the
 /// game thread and answers with `answer_request`; the answer is read with
 /// [`susanoo_companion_request_result`].
 ///
 /// Returns [`REQUEST_ACCEPTED`] (`*out_id` written), [`BAD_ARGUMENT`] (a null
-/// `out_id`), [`BAD_CODE`] (a request code this protocol does not have),
-/// [`REQUEST_BUSY`] (the last request is queued or taken and unanswered),
-/// [`REQUEST_NO_GAME`] (the game never took a request this run: its preload has
-/// no request support) or [`PANIC`].
+/// `out_id`), [`BAD_CODE`] (a code outside `1..=REQUEST_MAX`: 0, or above the
+/// maximum), [`REQUEST_BUSY`] (the last request is queued or taken and
+/// unanswered), [`REQUEST_NO_GAME`] (the game never took a request this run: its
+/// preload has no request support) or [`PANIC`].
 ///
 /// A request the game does not take within ten seconds (wall clock) is answered
 /// by the core with `SUSANOO_COMPANION_ANSWER_EXPIRED`; see `request.rs`.
