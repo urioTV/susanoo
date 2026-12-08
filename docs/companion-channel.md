@@ -140,7 +140,7 @@ it is not part of the ABI.
    ```c
    /* Optional, not a libretro entry point: resolve it with dlsym before retro_load_game. */
    void susanoo_libretro_set_preload(const char *ruby_path); /* NULL or "" clears */
-   uint32_t susanoo_libretro_api_version(void);              /* 1 */
+   uint32_t susanoo_libretro_api_version(void);              /* 2 (1 had no data dir) */
 
    /* Or, for a host that cannot resolve extra symbols: */
    SUSANOO_LIBRETRO_PRELOAD=/path/to/pokedaisy_companion.rb

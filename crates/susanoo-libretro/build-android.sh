@@ -76,8 +76,10 @@ VRETRO="$VRETRO retro_set_audio_sample retro_set_audio_sample_batch retro_set_in
 VRETRO="$VRETRO retro_set_input_state retro_load_game retro_get_system_av_info retro_get_region"
 VRETRO="$VRETRO retro_cheat_reset retro_cheat_set retro_serialize_size retro_serialize"
 VRETRO="$VRETRO retro_unserialize"
-# The optional extension (not libretro): the trusted, app-owned preload.
+# The optional extension (not libretro): the trusted, app-owned preload and the
+# directory the engine keeps its own files in.
 VRETRO="$VRETRO susanoo_libretro_api_version susanoo_libretro_set_preload"
+VRETRO="$VRETRO susanoo_libretro_set_data_dir"
 # The companion channel's C ABI (crates/susanoo-app/include/susanoo_companion.h),
 # exported from this library because it is the one the app loads.
 VRETRO="$VRETRO susanoo_companion_protocol susanoo_companion_read susanoo_companion_submit"

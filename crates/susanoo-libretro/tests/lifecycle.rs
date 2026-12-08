@@ -42,6 +42,7 @@ use susanoo_libretro::{
     retro_run, retro_serialize_size, retro_set_audio_sample, retro_set_audio_sample_batch,
     retro_set_controller_port_device, retro_set_environment, retro_set_input_poll,
     retro_set_input_state, retro_set_video_refresh, retro_unload_game, retro_unserialize,
+    susanoo_libretro_api_version, susanoo_libretro_set_data_dir,
 };
 
 /* ---- what the frontend sees --------------------------------------------- */
@@ -181,6 +182,14 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
     assert!(info.need_fullpath);
     assert!(!info.block_extract);
 
+    // The engine's own files go under the directory the host names, never
+    // under the game's folder (the libretro path has no Context to set HOME or
+    // XDG_DATA_HOME with).
+    let engine_data = game.root.join("engine-data");
+    let engine_data_path = CString::new(engine_data.to_string_lossy().as_ref()).unwrap();
+    assert_eq!(susanoo_libretro_api_version(), 2);
+    unsafe { susanoo_libretro_set_data_dir(engine_data_path.as_ptr()) };
+
     let game_info = GameInfo {
         path: game.ini.as_ptr(),
         data: std::ptr::null(),
@@ -287,6 +296,22 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
         game.files(),
         before,
         "nothing was written into the game's folder"
+    );
+    // The bug this covers: without a data root the path cache appeared in
+    // `<game>/susanoo/cache/paths`. With the host's directory it is there.
+    let cache = engine_data.join("cache").join("paths");
+    let cached: Vec<_> = std::fs::read_dir(&cache)
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    assert!(
+        cached
+            .iter()
+            .any(|path| path.extension().is_some_and(|ext| ext == "paths")),
+        "the path cache is under the host's data directory: {cached:?}"
+    );
+    assert!(
+        !game.game.join("susanoo").exists(),
+        "no Susanoo data in the game's folder"
     );
 
     // The picture kept its size, so no geometry change was announced for it.

@@ -59,6 +59,7 @@
 //! engine's own saves are the game's normal saves, not states.
 
 pub mod abi;
+mod data_dir;
 mod input;
 mod preload;
 
@@ -678,6 +679,11 @@ fn load(info: *const GameInfo) -> bool {
         return false;
     };
 
+    // The engine's own files (the path cache, save identities, settings) go
+    // under the directory the host named, never under the game's folder (the
+    // libretro path has no Context to set HOME/XDG_DATA_HOME with).
+    data_dir::apply();
+
     // The trusted, app-owned preload (the companion's channel user), named by
     // the host before this call. Read and handed over before any game script
     // runs; a bad file is a warning, not a failed load.
@@ -722,6 +728,7 @@ fn load(info: *const GameInfo) -> bool {
             log(log_level::ERROR, &format!("retro_load_game: {reason}"));
             gate.stop();
             susanoo::frame_sink::set(None);
+            data_dir::clear();
             return false;
         }
     };
@@ -739,6 +746,7 @@ fn load(info: *const GameInfo) -> bool {
             log(log_level::ERROR, &format!("retro_load_game: {failure}"));
             let _ = thread.join();
             susanoo::frame_sink::set(None);
+            data_dir::clear();
             return false;
         }
         if matches!(
@@ -804,6 +812,9 @@ fn unload() {
     if core.stop() && core.sink_installed {
         susanoo::frame_sink::set(None);
     }
+    // One game per process, but a failed load must not leave its data root
+    // behind for the next caller's diagnostics.
+    data_dir::clear();
 }
 
 /* ---- libretro's entry points --------------------------------------------- */
@@ -1098,11 +1109,38 @@ pub unsafe extern "C" fn susanoo_libretro_set_preload(path: *const c_char) {
     });
 }
 
+/// Optional, not libretro: the directory the engine keeps its own files in (the
+/// path cache, save identities, the settings file), named by the host before
+/// `retro_load_game`. It must be absolute; null or an empty path clears the
+/// choice, and the engine keeps its environment's root (the desktop default).
+/// A game's own saves are separate, in the frontend's save directory. The
+/// `SUSANOO_LIBRETRO_DATA_DIR` environment variable names the same directory
+/// for a host that cannot resolve extra symbols; the C entry point wins.
+///
+/// # Safety
+/// `path` is a NUL-terminated string, or null (which clears the choice). Only
+/// the path is copied; the directory is made at `retro_load_game`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_libretro_set_data_dir(path: *const c_char) {
+    guarded((), "susanoo_libretro_set_data_dir", || {
+        if path.is_null() {
+            data_dir::set(None);
+            return;
+        }
+        // SAFETY: the caller passes a NUL-terminated string.
+        let text = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        data_dir::set(Some(PathBuf::from(text)));
+    });
+}
+
 /// The core's own API version, for a host that wants to check the extension
-/// (`susanoo_libretro_set_preload`) without guessing: 1.
+/// without guessing. 2: the preload setter and the data directory setter
+/// (`1` was the preload setter alone).
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_libretro_api_version() -> u32 {
-    1
+    2
 }
 
 #[cfg(test)]

@@ -61,7 +61,7 @@ The core asks the frontend for:
 | Command | Use |
 |---|---|
 | `GET_SYSTEM_DIRECTORY` | reported and logged; nothing is installed from it yet |
-| `GET_SAVE_DIRECTORY` | **required**: the game's data directory and saves live here, never in the game's folder |
+| `GET_SAVE_DIRECTORY` | **required**: the game's `System.data_directory` and the game's own saves live here, never in the game's folder |
 | `SET_PIXEL_FORMAT` | software **XRGB8888** only; a frontend that refuses it fails the load |
 | `GET_LOG_INTERFACE` | diagnostics (a frontend may drop `INFO`; warns and errors always matter) |
 | `SET_GEOMETRY` | when the game changes its screen size (`Graphics.resize_screen`) |
@@ -112,8 +112,8 @@ The picture is read back from the frame the engine composed
 
 The frontend's save directory owns everything the game writes:
 
-- the engine's data directory (`System.data_directory`, the user's `mkxp.json`)
-  is `<save dir>`, so the save systems that use it — Essentials v19 and newer,
+- the game's `System.data_directory` (and the user's `mkxp.json`) is
+  `<save dir>`, so the save systems that use it — Essentials v19 and newer,
   Reborn and Rejuvenation — write their normal saves there;
 - the engine's host configuration the core needs (`susanooDataPath`, vsync off,
   the frame clock off, F12 reset on) is written once per load to
@@ -127,6 +127,41 @@ The frontend's save directory owns everything the game writes:
 
 Save states are not implemented: PokeDaisy's host checks `retro_serialize_size`
 and never takes one. The engine's own saves are the game's saves.
+
+## The engine's own data directory
+
+The engine keeps its *own* files — the path cache, its run directories, a game's
+save identity, the settings file — under a data root, separate from a game's
+saves. On Android the application sets that root from its `Context` (`HOME` and
+`XDG_DATA_HOME`, `host::prepare_android_storage_in`). A libretro core has no
+`Context`; with no root the engine falls back to its working directory — which
+on this path is the **game's folder**, where a real run wrote
+`<game>/susanoo/cache/paths/<hash>.paths`. So the frontend names it, before
+`retro_load_game`:
+
+```c
+/* Optional extension, not a libretro entry point: resolve it with dlsym. */
+void susanoo_libretro_set_data_dir(const char *path); /* NULL or "" clears */
+uint32_t susanoo_libretro_api_version(void);          /* 2 */
+```
+
+or, for a host that cannot resolve extra symbols,
+`SUSANOO_LIBRETRO_DATA_DIR=<absolute path>` (the C setter wins when both are
+set). The path must be absolute — a relative one is refused with a warning and
+the environment's root stands — and it **is** the data directory:
+
+| What | Where |
+|---|---|
+| the path cache | `<dir>/cache/paths/<hash>.paths` |
+| a game's save identity | `<dir>/saves/<game>-<id>/` |
+| the settings file | `<dir>/settings.json` |
+| run directories, when a host uses them | `<dir>/runs/...` |
+
+The directory is made at load if it is missing. With neither the setter nor the
+variable, the engine's environment default stands exactly as before (the
+desktop harness's `$XDG_DATA_HOME/susanoo` or `~/.local/share/susanoo`), and the
+Android application's JNI path keeps using its `Context`: this extension exists
+for a core. Nothing is written into the game's folder either way.
 
 ## Input
 
@@ -183,8 +218,11 @@ run. It is opt-in and never discovered in the game's folder.
 ```c
 /* Optional extension, not a libretro entry point: resolve it with dlsym. */
 void susanoo_libretro_set_preload(const char *ruby_path); /* NULL or "" clears */
-uint32_t susanoo_libretro_api_version(void);              /* 1 */
+uint32_t susanoo_libretro_api_version(void);              /* 2 */
 ```
+
+(`susanoo_libretro_api_version` is 2 since the data directory setter joined the
+preload setter; a host may check it before calling either.)
 
 or, for a host that cannot resolve extra symbols, with the environment variable
 `SUSANOO_LIBRETRO_PRELOAD=<ruby_path>` (the C setter wins when both are set).

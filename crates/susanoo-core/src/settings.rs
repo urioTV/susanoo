@@ -104,8 +104,40 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+/// A data directory the embedding host chose, instead of the environment's.
+///
+/// The Android application sets `HOME` and `XDG_DATA_HOME` from its `Context`
+/// before the engine starts (`susanoo-app`'s `host::prepare_android_storage_in`).
+/// A libretro core has no `Context` and must not write into the game's folder,
+/// so its frontend names the directory here instead (`susanoo_libretro_set_data_dir`,
+/// `docs/libretro.md`). `None` — the default — leaves the environment's answer
+/// exactly as it was.
+static OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn override_dir() -> Option<PathBuf> {
+    OVERRIDE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+}
+
+/// Names the directory Susanoo keeps its own files in, or (`None`) goes back to
+/// the environment. The directory *is* the data directory: the path cache is
+/// `<dir>/cache/paths`, the game save identities are `<dir>/saves/<game>-<id>`
+/// and the settings file is `<dir>/settings.json`. Everything else about the
+/// layout is unchanged.
+///
+/// Called by an embedding host before the engine starts (the libretro core);
+/// the application uses the environment and never sets this.
+pub fn set_data_dir_override(dir: Option<PathBuf>) {
+    *OVERRIDE.lock().unwrap_or_else(|poison| poison.into_inner()) = dir;
+}
+
 /// Default settings file path.
 pub fn default_path() -> PathBuf {
+    if let Some(dir) = override_dir() {
+        return dir.join(SETTINGS_FILE);
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -117,6 +149,9 @@ pub fn default_path() -> PathBuf {
 
 /// Directory for working data (run directories, the path cache).
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = override_dir() {
+        return dir;
+    }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -221,13 +256,51 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The override is process-wide: the tests that read the default paths
+    /// take turns, so an override another test set cannot change their answer.
+    fn override_turn() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
     #[test]
     fn default_paths_are_absolute_or_dot() {
+        let _turn = override_turn();
+        assert!(override_dir().is_none(), "the tests leave no override set");
         let config = default_path();
         assert!(config.ends_with(SETTINGS_FILE));
         assert!(config.to_string_lossy().contains("susanoo"));
 
         let data = data_dir();
         assert!(data.ends_with("susanoo"));
+    }
+
+    /// The host's directory replaces the environment's for every file Susanoo
+    /// keeps, and clearing it gives the environment's answer back: a libretro
+    /// core has no `Context`, and its data must never land in the game folder.
+    #[test]
+    fn an_override_is_the_data_directory_and_clears_back() {
+        let _turn = override_turn();
+        let dir = temp_dir("override");
+        let game = dir.join("game");
+        fs::create_dir_all(&game).unwrap();
+
+        set_data_dir_override(Some(dir.join("engine")));
+        let engine = dir.join("engine");
+        assert_eq!(data_dir(), engine, "the data directory itself");
+        assert_eq!(default_path(), engine.join(SETTINGS_FILE));
+        assert_eq!(
+            crate::pathcache::default_cache_dir(),
+            engine.join("cache").join("paths")
+        );
+        assert!(
+            crate::engine::game_data_dir(&game).starts_with(engine.join("saves")),
+            "the save identity is under the host's directory"
+        );
+
+        set_data_dir_override(None);
+        assert!(data_dir().ends_with("susanoo"), "the environment's answer");
+        assert!(default_path().ends_with(SETTINGS_FILE));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
