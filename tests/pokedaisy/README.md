@@ -7,15 +7,16 @@ Mossling, Tonic...).
 
 | Part | File |
 |---|---|
-| Essentials-shaped stubs (GameData, `$Trainer`, `$PokemonBag`, `$game_map`, the battle classes, `Game.save`) | `scripts/essentials_stubs.rb` |
+| Essentials-shaped stubs (GameData, `$Trainer`, `$PokemonBag`, `$PokemonGlobal`, `$PokemonTemp`, `$game_map`, the battle classes, `Game.save`) | `scripts/essentials_stubs.rb` |
+| The game's own field routines a companion field action calls (HEAL, PC, FLY, FLASH, REPEL, BIKE, ROD) and their markers | `scripts/field_actions.rb` |
 | The companion's battle picks: the channel's context, `take_action`, applying a pick | `scripts/battle_picks.rb` |
 | The scene: field, menu, battle, save and reload, markers | `scripts/main.rb` |
 | Pictures, sound, MIDI, `Data/Scripts.rxdata`, `Game.ini` | `gen_assets.rb` |
 | ZIP packer (fixed timestamps, so the bytes repeat) | `pack_zip.py` |
 | Build (folder + ZIP) | `make.sh` |
 | Host stand-in for RGSS (host only, not the engine) and its runner | `host/rgss_mock.rb`, `host/run.rb` |
-| Host checks of a run, of the scripts, of `Game.save` | `host/check_run.py`, `host/check_scripts.rb`, `host/check_save.rb` |
-| A synthetic `SusanooCompanionChannel` with scripted picks and scripted SAVE requests (the core does not run on the host) | `host/channel_stub.rb` |
+| Host checks of a run, of the scripts, of `Game.save`, of the field routines | `host/check_run.py`, `host/check_scripts.rb`, `host/check_save.rb`, `host/check_field.rb` |
+| A synthetic `SusanooCompanionChannel` with scripted picks and scripted requests (the core does not run on the host) | `host/channel_stub.rb` |
 | All host checks | `verify.sh` |
 | Steps for the lead on the emulator (not run by this agent) | `LEAD_VERIFY.md` |
 
@@ -37,7 +38,9 @@ Title on the card: **PokeDaisy Fixture** (`Game.ini`, RGSS104E, `Scripts=Data\Sc
 - **Boot**: plays `Audio/BGM/pkfix_theme` (a 2-bar MIDI with a CC#111 loop marker, no samples), checks the pictures
   by pixel (the red block, the 128 x 64 icon sheet: green normal frame, magenta shiny frame).
 - **Field** (`Scene_Map`): a red 32 x 32 block on a dark blue background, a green target, a yellow bar that grows by two
-  pixels a frame. For the first 300 frames the block moves by itself; then the arrow keys move it.
+  pixels a frame, and one water tile at (4, 6). For the first 300 frames the block moves by itself; then the arrow keys
+  move it, and they also turn the player (the field actions that look in front, the rod's water, use that facing).
+  **L** (the pad's L1) toggles the map's dark flag (what the companion's FLASH lights).
 - **Menu**: X opens a box over the field, B closes it. While it is open the field is not free (the companion's HUD).
 - **Battle**: C starts a one-turn battle against a wild Mossling (`PokeBattle_Battle#pbStartBattle`,
   `PokeBattle_Scene#pbCommandMenuEx / pbFightMenu / pbUpdate`). Command FIGHT (C), move (arrows, C). Winning pays 100.
@@ -56,6 +59,15 @@ Title on the card: **PokeDaisy Fixture** (`Game.ini`, RGSS104E, `Scripts=Data\Sc
   same `System.data_directory/pkfix/save.rxdata`), returns `true`, and logs `PKFIX: SAVE request ok bytes=<n>`. The
   preload refuses a request off the field with -1 NOT_NOW before the routine is reached (the menu and the battle are not
   free), so only a request on the field writes the file.
+- **Field actions from the companion**: the game has the routines a companion HEAL, PC, FLY, FLASH, REPEL, BIKE and ROD
+  request calls (`scripts/field_actions.rb`), so every *positive* path can be seen, which a real early game cannot show
+  (it refuses: no move, no item, no map flag). The state they need is in the fixture's own data: Pip is hurt (30 of 52,
+  so HEAL shows its effect), Moss knows the hidden moves (`:FLY`, `:FLASH`), the bag holds a repel, a bike and a rod
+  (`:REPEL`, `:BICYCLE`, `:SUPERROD`, so `$PokemonBag.pbQuantity` answers the preload's `item_count`), the map is dark and
+  allows the bike, and the water tile (4, 6) is what the player faces from the start (the rod's
+  `$game_player.pbFacingTerrainTag.can_fish`). Each routine logs `PKFIX: FIELD <ACTION> ok ...` and changes that state
+  where it is cheap: the party healed, the repel's steps and the item used up, the bike mounted or dismounted, the dark
+  map lit, the fly destination picked (`pbBetterRegionMap` answers a fixed `[2, 4, 8]`, no map screen).
 
 ## Markers
 
@@ -69,6 +81,8 @@ Every line the checks read starts with `PKFIX:` (the game's `System.puts`, logca
 | `PKFIX: AUTO done x= y=` | after 300 frames of self-motion |
 | `PKFIX: FRAME n graphics=g x= y= block=ff0000 bg=1e3a8a bar=` | every 120 frames (the video and game frame) |
 | `PKFIX: KEY UP/DOWN/LEFT/RIGHT/C/X/A/B down graphics=g` | a key goes down (`graphics=` is the engine's frame count) |
+| `PKFIX: KEY L down graphics=g` | the dark flag's key |
+| `PKFIX: FIELD DARK dark=<on\|off> by=L` | the map's dark flag toggled (FLASH has something to light again) |
 | `PKFIX: OK input_move` | the block moved at least 40 px by the keys |
 | `PKFIX: MENU open graphics=` / `MENU close graphics= by=B` / `OK menu` | the menu |
 | `PKFIX: BATTLE start` / `BATTLE turn command=0 move=1` / `BATTLE end result=0 money=1100` / `OK battle` | the battle |
@@ -78,6 +92,15 @@ Every line the checks read starts with `PKFIX:` (the game's `System.puts`, logca
 | `PKFIX: OK save_write bytes= sum= dir=` / `OK reload x= y= money= party=Pip,Moss` / `OK save` | save and reload |
 | `PKFIX: SAVE request ok bytes=<n>` | the SAVE NOW request ran `Game.save`, which wrote the file |
 | `PKFIX: SAVE request failed …` | `Game.save` refused (no field scene) or raised: the answer is -3 FAILED |
+| `PKFIX: FIELD HEAL ok party= healed= hp=` | the HEAL request ran `$Trainer.heal_party` (the party healed, the count before it) |
+| `PKFIX: FIELD PC ok mode= party=` | the PC request ran `pbPokeCenterPC` (the game's own PC screen) |
+| `PKFIX: FIELD FLY ok pick=m,x,y` | FLY's map picker (`pbBetterRegionMap`) answered a destination |
+| `PKFIX: FIELD FLY ok mon=Moss dest=m,x,y` | the FLY request ran `pbUseHiddenMove(p, :FLY)` to that destination |
+| `PKFIX: FIELD FLASH ok mon= dark=true->false` | the FLASH request ran `pbUseHiddenMove(p, :FLASH)`: the dark map lit |
+| `PKFIX: FIELD REPEL ok item=REPEL steps=100 bag=1` | the REPEL request ran `pbRepel` (`$PokemonGlobal.repel` set) |
+| `PKFIX: FIELD REPEL bag item=REPEL qty=1->0` | `pbConsumeItem` used the repel up |
+| `PKFIX: FIELD BIKE ok state=mounted\|dismounted map=` | the BIKE request ran `pbMountBike` / `pbDismountBike` |
+| `PKFIX: FIELD ROD ok rod=SUPERROD kind=3 water=true` | the ROD request ran `pbFishing` on the water in front |
 | `PKFIX: DONE ok=9 fail=0 frames=N` | last line before the game exits (a step that times out is a FAIL) |
 
 Each interactive step waits 1200 frames (20 s at 60 fps) for its key. The step checks need the keys in the order in
@@ -89,7 +112,8 @@ Proved on the host, with Ruby 3.4 and a stand-in for RGSS (`host/rgss_mock.rb`: 
 for the file, nothing drawn):
 
 - the ZIP's structure, its determinism (rebuild gives the same bytes), no proprietary or binary-only payload;
-- `Data/Scripts.rxdata` holds exactly `scripts/*.rb` and both compile;
+- `Data/Scripts.rxdata` holds exactly `scripts/*.rb` (four: the stubs, the field routines, the picks, the scene) and
+  they all compile;
 - the scene runs to its own `exit` with 9 of 9 checks ok, and the save comes back in a second run on the same folder;
 - `Game.save` itself (`host/check_save.rb`, no preload): `false` and the failed marker with no field scene and nothing
   written, then `true` and the ok marker with one, the file holding exactly the state the scene reports;
@@ -106,12 +130,19 @@ for the file, nothing drawn):
   open and in the battle the answer is -1 NOT_NOW and nothing is written;
   on the field it is 0 OK, `Game.save` logs `PKFIX: SAVE request ok bytes=<n>`, the file that answer found
   (`pkfix/save.rxdata`) holds exactly the field state the A key's own save reloads in the same run (`x`, `y`, `money`
-  1100, party Pip,Moss), and the run's nine checks are the key-driven ones unchanged.
+  1100, party Pip,Moss), and the run's nine checks are the key-driven ones unchanged;
+- a sixth run whose companion makes every field request (`FIXTURE_REQUEST_SCRIPT=field`: the eight codes SAVE, HEAL, PC,
+  FLY, FLASH, REPEL, BIKE and ROD, queued three times - with the menu open, in the battle and on the free field): the
+  sixteen requests made off the field are all -1 NOT_NOW and none of their routines runs (each action's marker appears
+  exactly once), the eight on the field are all 0 OK and each of the game's own routines logs its `PKFIX: FIELD …`
+  marker with what it changed (the party healed, the repel's steps set and the item used up, the bike mounted, the dark
+  map lit, the fly destination picked, the water fished), the preload's own snapshots say `field` false at every
+  refusal and true at every answer, and the run's nine checks are the key-driven ones unchanged.
 
 Not proved here: anything on the engine (Susanoo or mkxp-z), the Android app, the emulator, the real channel (the
 host's stand-in answers instead of the core; the other runs read the mailbox), the panel's buttons themselves (SAVE NOW
-included), the pixel output, the audio output and MIDI rendering, the sound of the blip, and the app's own notices for
-the answer codes. See `LEAD_VERIFY.md`.
+and the QUICK MENU's field actions included), the pixel output, the audio output and MIDI rendering, the sound of the
+blip, and the app's own notices for the answer codes. See `LEAD_VERIFY.md`.
 
 ## Limitations
 
@@ -131,3 +162,11 @@ the answer codes. See `LEAD_VERIFY.md`.
   has no path in this fixture; -3 FAILED is only seen in `host/check_save.rb` (no field scene), since the preload refuses
   a request off the field with -1 before the routine runs. The fixture never answers -1 on its own: the -1 is the
   preload's `field_free?`, which the host runs with PokeDaisy's real preload file.
+- Field actions: every routine they call exists here, so -2 UNSUPPORTED (-3 FAILED) has no path either - it is the
+  answer a game without the routine, the party move, the item, the map flag or the water gives, which is what an early
+  game shows. The refusals the fixture *can* show are the preload's own -1: off the field (menu open, battle), and -
+  reachable by a tap on the device but not queued by the host run - REPEL while a repel is running and ROD with no water
+  in front (turn away with the arrows first). FLY's region map and PC's screen are stand-ins: no map screen and no PC
+  screen opens, only the marker; the games' own screens are what `LEAD_VERIFY.md` cannot see here.
+- The field actions are driven by the preload's request tick: the scene itself never asks for one, so without the
+  preload (mkxp-z, a core without the companion) the `FIELD` markers never appear.

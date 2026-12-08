@@ -1,8 +1,13 @@
 # Essentials-shaped stubs for the PokeDaisy fixture. Only what PokeDaisy's companion preload
 # (linux/pc_games/pokedaisy_companion.rb, its Essentials v19 path) reads: GameData (defined, so the
 # Reborn and Classic readers stay off), $Trainer with a party, $PokemonBag with pockets, $game_map,
-# $game_player, $game_temp and $game_system, and PokeBattle_Battle / PokeBattle_Scene for the battle
-# hook. Everything here is invented: species, items, moves and names are the fixture's own.
+# $game_player, $game_temp and $game_system, the field globals ($PokemonGlobal, $PokemonTemp), and
+# PokeBattle_Battle / PokeBattle_Scene for the battle hook. Everything here is invented: species,
+# items, moves and names are the fixture's own.
+#
+# The field state a companion field action needs is here too (a party move, a repel, a bike, a rod, a
+# dark map, a water tile, a bike-allowed map); the game's own routines they call are in
+# scripts/field_actions.rb.
 
 module GameData
   class Type
@@ -130,6 +135,10 @@ module GameData
     Item.new(:PKFIXBALL, "Snare Ball", "Catches a wild fixture creature."),
     Item.new(:PKFIXMED, "Salve", "A fixture medicine."),
     Item.new(:PKFIXKEY, "Fixture Key", "Opens nothing."),
+    # The items the companion's field actions need in the bag: REPEL, BIKE and ROD.
+    Item.new(:REPEL, "Ward Spray", "Keeps the weak away for a while. Invented for the fixture."),
+    Item.new(:BICYCLE, "Fixture Bike", "Rides faster where the map allows it. Invented for the fixture."),
+    Item.new(:SUPERROD, "Long Rod", "Fishes from the water in front. Invented for the fixture."),
   ].each { |i| Item::TABLE[i.id] = i }
 
   [
@@ -137,6 +146,9 @@ module GameData
     Move.new(:PKFIXSPLASH, "Splash Pat", :WATER, 60),
     Move.new(:PKFIXEMBER, "Ember Dot", :FIRE, 55),
     Move.new(:PKFIXGROW, "Grow Moss", :NORMAL, 0),
+    # The field (hidden) moves the companion's FLY and FLASH look for in the party. No damage: they are used on the map.
+    Move.new(:FLY, "Sky Hop", :NORMAL, 0),
+    Move.new(:FLASH, "Glow Lamp", :NORMAL, 0),
   ].each { |m| Move::TABLE[m.id] = m }
 
   NATURE = Nature.new(:HARDY, 0, "Steady")
@@ -224,30 +236,106 @@ class PokemonBag
     ["", "Items", "Medicine", "Key Items"]
   end
 
+  # The bag the companion's field actions read: a repel in Items, the bike and the rod in Key Items, as the games keep
+  # them. Pockets are [[id, quantity], ...] from the second on (the first is the names' slot, as in Essentials).
   def initialize
-    @pockets = [[], [[:PKFIXPOTION, 3], [:PKFIXBALL, 5]], [[:PKFIXMED, 1]], [[:PKFIXKEY, 1]]]
+    @pockets = [[], [[:PKFIXPOTION, 3], [:PKFIXBALL, 5], [:REPEL, 1]], [[:PKFIXMED, 1]],
+                [[:PKFIXKEY, 1], [:BICYCLE, 1], [:SUPERROD, 1]]]
+  end
+
+  # How many of [item] the bag holds, over every pocket (Essentials' own name: the companion's item_count finds it).
+  def pbQuantity(item)
+    n = 0
+    @pockets.each { |pocket| pocket.each { |id, qty| n += qty.to_i if id == item } }
+    n
+  end
+
+  # Takes [qty] out of the pocket that holds it, dropping the entry when it runs out. True when it took any.
+  def pbDeleteItem(item, qty = 1)
+    @pockets.each do |pocket|
+      pair = pocket.find { |id, _| id == item }
+      next unless pair
+      pair[1] -= qty
+      pocket.delete(pair) if pair[1].to_i <= 0
+      return true
+    end
+    false
   end
 end
 
-# What the map and the field read: one map (id 1), the player's tile, no event running.
+# What the map and the field read: one map (id 1), the player's tile, no event running. Two map flags the
+# companion's field actions ask for: the map is dark (FLASH lights it) and allows the bike (BIKE needs it).
 class FixtureMap
+  WATER = [[4, 6]].freeze # the water tiles: (4, 6) is the one the player starts out facing
+
   attr_reader :map_id, :width, :height
+  attr_accessor :dark, :bike_allowed
 
   def initialize
     @map_id = 1
     @width = 20
     @height = 15
+    @dark = true          # a cave-like map: lit by FLASH (key L in the scene toggles the flag back)
+    @bike_allowed = true  # pbCanUseBike? answers from here
+  end
+
+  def water?(x, y)
+    WATER.include?([x, y])
   end
 end
 
+# The player's tile and the way it looks: the rod (ROD) fishes what is in front, so the facing decides.
 class FixturePlayer
-  attr_accessor :x, :y, :move_route_forcing
+  # RGSS's directions: 2 down, 4 left, 6 right, 8 up.
+  STEPS = { 2 => [0, 1], 4 => [-1, 0], 6 => [1, 0], 8 => [0, -1] }.freeze
+
+  attr_accessor :x, :y, :direction, :move_route_forcing
 
   def initialize
     @x = 3
     @y = 6
+    @direction = 6 # facing right, at the water tile (4, 6): the rod has water from the start
     @move_route_forcing = false
   end
+
+  # The terrain in front of the player (Essentials' own name; the companion's ROD reads can_fish from it).
+  def pbFacingTerrainTag
+    dx, dy = STEPS.fetch(@direction, [0, 1])
+    FixtureTerrainTag.at($game_map, @x + dx, @y + dy)
+  end
+end
+
+# A terrain tag as the games' data has it: only the one field the companion's rod reads.
+class FixtureTerrainTag
+  attr_reader :id, :can_fish
+
+  def initialize(id, can_fish)
+    @id = id
+    @can_fish = can_fish
+  end
+
+  def self.at(map, x, y)
+    map.respond_to?(:water?) && map.water?(x, y) ? WATER : LAND
+  end
+
+  WATER = new(:Water, true)
+  LAND = new(:Land, false)
+end
+
+# Essentials' global field state: the repel's steps left and the bike, which the companion's REPEL and BIKE read
+# (and the field routines set).
+class FixtureGlobal
+  attr_accessor :repel, :bicycle
+
+  def initialize
+    @repel = 0
+    @bicycle = false
+  end
+end
+
+# Essentials' per-map temp data: FLY's destination, as the games' fly screen leaves it for the hidden move to use.
+class FixtureMapTemp
+  attr_accessor :flydata, :fishing
 end
 
 class FixtureTemp
@@ -286,11 +374,14 @@ end
 
 $Trainer = PokemonTrainer.new("FIXTURE", 4242)
 $Trainer.money = 1000
+# Pip is hurt (30 of 52), so a HEAL shows its effect. Moss knows the two field moves, so FLY and FLASH have a carrier.
 $Trainer.party = [
   Pokemon.new(:PEBBLET, 12, "Pip", 30, [:PKFIXTACKLE, :PKFIXGROW]),
-  Pokemon.new(:MOSSLING, 9, "Moss", 28, [:PKFIXSPLASH, :PKFIXEMBER]),
+  Pokemon.new(:MOSSLING, 9, "Moss", 28, [:PKFIXSPLASH, :PKFIXEMBER, :FLY, :FLASH]),
 ]
 $PokemonBag = PokemonBag.new
+$PokemonGlobal = FixtureGlobal.new
+$PokemonTemp = FixtureMapTemp.new
 $game_map = FixtureMap.new
 $game_player = FixturePlayer.new
 $game_temp = FixtureTemp.new

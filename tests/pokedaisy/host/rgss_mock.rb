@@ -34,6 +34,8 @@ module Input
   X = 14
   Y = 15
   Z = 16
+  L = 17
+  R = 18
 
   @held = []
   @prev = []

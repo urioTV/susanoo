@@ -7,9 +7,10 @@
 # of the fight window, FIGHT again, then the second move (1). That is what tapping the panel does on the device.
 # FIXTURE_CHANNEL_PICKS=0 keeps the picks out (a run that checks the requests only leaves the battle to the keys).
 #
-# The requests a run makes are scripted by frame (REQUESTS): the host's SAVE NOW tap, queued at a frame, taken by the
-# preload on that frame and answered at once. What the answer was, and what the data folder held when it was given, goes
-# to FIXTURE_REQUEST_LOG - so a check can tell a save from a refusal.
+# The requests a run makes are scripted by frame (REQUESTS, or FIELD_REQUESTS with FIXTURE_REQUEST_SCRIPT=field): the
+# host's SAVE NOW tap or a QUICK MENU field action, queued at a frame, taken by the preload on that frame and answered at
+# once. What the answer was, and what the data folder held when it was given, goes to FIXTURE_REQUEST_LOG - so a check can
+# tell a save from a refusal, and a field action from one the preload refused off the field.
 #
 # Every publish and every answered or refused pick is one JSON line in FIXTURE_CHANNEL_LOG; every published snapshot's
 # JSON goes to FIXTURE_SNAP in the shape host/run.rb writes from the mailbox, so the same checks read either one.
@@ -24,8 +25,9 @@ module SusanooCompanionChannel
     "fight" => [{ kind: :back, index: nil }, { kind: :fight, index: 1 }],
   }.freeze
 
-  # SusanooCompanionChannel's request codes (the channel's, not the game's answers): the only one there is, so far.
+  # SusanooCompanionChannel's request codes (the channel's, not the game's answers): SAVE and the seven field actions.
   REQUEST_SAVE = 1
+  CODES = [1, 2, 3, 4, 5, 6, 7, 8].freeze # SAVE, HEAL, PC, FLY, FLASH, REPEL, BIKE, ROD
 
   # The host's SAVE requests, by the frame they are queued at (the runner's timeline: Graphics.frame_count). The three
   # are the states the preload's field_free? judges: the menu (X) is open, the battle is running, and the field is free
@@ -35,6 +37,16 @@ module SusanooCompanionChannel
     { "frame" => 520, "request" => REQUEST_SAVE, "arg" => 0, "state" => "in battle" },
     { "frame" => 680, "request" => REQUEST_SAVE, "arg" => 0, "state" => "on the field" },
   ].freeze
+
+  # The field-action run's requests (FIXTURE_REQUEST_SCRIPT=field): every code, three times, in the same three states -
+  # the menu open (X at frame 400, B at 460), the battle running (C at 500, the turn's keys up to 550) and the field free
+  # after it (before the A key's save at frame 700). One code a frame: the preload takes one request a tick, so a block of
+  # eight is taken inside its state. Off the field nothing may run (-1 NOT_NOW, no marker); on it every code answers 0 and
+  # the game's own routine logs PKFIX: FIELD <ACTION>.
+  FIELD_BLOCKS = [[420, "menu open"], [510, "in battle"], [600, "on the field"]].freeze
+  FIELD_REQUESTS = FIELD_BLOCKS.flat_map do |frame, state|
+    CODES.each_with_index.map { |code, i| { "frame" => frame + i, "request" => code, "arg" => 0, "state" => state } }
+  end.freeze
 
   class << self
     def protocol
@@ -77,7 +89,7 @@ module SusanooCompanionChannel
     # them out; nothing is held over, since the game answers every one it takes.
     def take_request
       return nil unless @taken.nil?
-      script = REQUESTS[@requested || 0]
+      script = requests[@requested || 0]
       return nil if script.nil? || Graphics.frame_count < script["frame"]
       @requested = (@requested || 0) + 1
       @request_ids = (@request_ids || 0) + 1
@@ -101,6 +113,12 @@ module SusanooCompanionChannel
     end
 
     private
+
+    # The requests this run queues: the SAVE ones (the SAVE NOW run), or every code in all three states (the field-action
+    # run, FIXTURE_REQUEST_SCRIPT=field).
+    def requests
+      @requests ||= ENV["FIXTURE_REQUEST_SCRIPT"] == "field" ? FIELD_REQUESTS : REQUESTS
+    end
 
     # Whether the scripted picks answer. The request run turns them off, so its battle is the key-driven one of run A.
     def picks?

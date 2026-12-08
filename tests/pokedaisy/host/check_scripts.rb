@@ -6,7 +6,8 @@ here, game = ARGV
 abort "usage: check_scripts.rb TESTS_DIR GAME_DIR" unless here && game
 
 entries = Marshal.load(File.binread(File.join(game, "Data", "Scripts.rxdata")))
-expected = [[1, "scripts/essentials_stubs.rb"], [2, "scripts/battle_picks.rb"], [3, "scripts/main.rb"]]
+expected = [[1, "scripts/essentials_stubs.rb"], [2, "scripts/field_actions.rb"], [3, "scripts/battle_picks.rb"],
+            [4, "scripts/main.rb"]]
 failed = false
 check = lambda do |name, ok, detail = ""|
   puts "#{ok ? 'ok  ' : 'FAIL'} #{name} #{detail}".rstrip

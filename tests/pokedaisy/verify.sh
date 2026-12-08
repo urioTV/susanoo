@@ -2,8 +2,9 @@
 # Host-only checks of the PokeDaisy fixture. Builds it, checks the ZIP's structure and its determinism, compiles the
 # scripts, then runs the scene on the host against a stand-in for RGSS (host/rgss_mock.rb): a run with PokeDaisy's
 # companion preload (its snapshots checked), a second run on the same save folder (the reload across runs), a run on a
-# fresh folder, a run whose battle is driven by the companion's picks, and a run whose companion asks the game to save
-# itself (SAVE NOW, the channel's requests: host/channel_stub.rb stands in for the core's SusanooCompanionChannel).
+# fresh folder, a run whose battle is driven by the companion's picks, a run whose companion asks the game to save itself
+# (SAVE NOW), and a run that queues every field action on the field and off it - the channel's requests, with
+# host/channel_stub.rb standing in for the core's SusanooCompanionChannel.
 # No device, no emulator, no adb, no app: the engine is not run here.
 #
 #   tests/pokedaisy/verify.sh
@@ -65,6 +66,9 @@ nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/check_scripts.rb
 echo "== the game's own save routine (Game.save, the one a SAVE NOW request calls)"
 nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/check_save.rb" "$HERE" "$WORK/data-save"
 
+echo "== the game's own field routines (HEAL, PC, FLY, FLASH, REPEL, BIKE, ROD) and the state they act on"
+nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/check_field.rb" "$HERE"
+
 echo "== host run A: fresh save folder, with PokeDaisy's companion preload"
 DATA_A="$WORK/data-a"
 LOG_A="$WORK/run-a.log"; SNAP_A="$WORK/run-a.ndjson"
@@ -117,6 +121,18 @@ if [ -f "$PRELOAD" ]; then
   fi
 else
   echo "skip the request run: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
+fi
+
+if [ -f "$PRELOAD" ]; then
+  echo "== host run F: every field action on the field, and each refused off it (HEAL, PC, FLY, FLASH, REPEL, BIKE, ROD)"
+  DATA_F="$WORK/data-f"; LOG_F="$WORK/run-f.log"; REQ_F="$WORK/run-f.requests.ndjson"; SNAP_F="$WORK/run-f.snapshots.ndjson"
+  FIXTURE_CHANNEL_PICKS=0 FIXTURE_REQUEST_SCRIPT=field FIXTURE_REQUEST_LOG="$REQ_F" FIXTURE_SNAP="$SNAP_F" \
+    nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$DATA_F" "$WORK/run-f.mailbox.ndjson" \
+      "$PRELOAD" input "$HERE/host/channel_stub.rb" > "$LOG_F" 2>&1 || { cat "$LOG_F"; echo "FAIL run F exited non-zero"; exit 1; }
+  nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_F" --expect-load none \
+    --snapshots "$SNAP_F" --field-actions "$REQ_F"
+else
+  echo "skip the field-action run: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
 fi
 
 echo "== done: fixture at $OUT (ZIP $OUT.zip, sha256 $sha_zip)"

@@ -36,7 +36,7 @@ Checkout: `~/Projects/android/pokedaisy` (read only, nothing changed there).
 tests/pokedaisy/verify.sh     # builds /tmp/pokedaisy-fixture/PokeDaisyFixture(.zip) and runs the host checks
 ```
 
-Expect `RESULT ok` six times (ZIP, runs A-E) and `== done:` with the ZIP's sha256 (`44bbf81d3221cff1b8244cccf058e81f9e4f5efbea6799f4ed10417826a09139`
+Expect `RESULT ok` seven times (the ZIP, runs A-F) and `== done:` with the ZIP's sha256 (`69b1db35cc1084e39693da48e76af50a583ea21757215c954dcc1a1a0a02e6a9`
 for the version this file was written against; a change in the fixture changes it, and a rebuild must not).
 
 ## 2. Install and flags (lead, on emulator-5554)
@@ -75,7 +75,7 @@ with the private `files/features/` instead (debug builds only).
 | 2 | hold **RIGHT** about 1 s | `KEY RIGHT down`, `OK input_move x=…` |
 | 3 | press **X** (menu), then **B** | `KEY X down`, `MENU open`, `KEY B down`, `MENU close … by=B`, `OK menu` |
 | 4 | press **C** (battle starts), wait 1 s; press **C** (FIGHT), wait 1 s; press **DOWN** once, wait 1 s; press **C** (the second move) | `KEY C down`, `BATTLE start`, `BATTLE turn command=0 move=1`, `BATTLE pick_path=input`, `BATTLE end result=0 money=1100`, `OK battle` |
-| 5 | press **A** (save, then reload) | `OK save_write bytes=144 sum=9736 …` (the state's size and byte sum: the same numbers on a clean run of this fixture), `OK reload x=… y=… money=1100 party=Pip,Moss`, `OK save` |
+| 5 | press **A** (save, then reload) | `OK save_write bytes=182 sum=12086 …` (the state's size and byte sum: the same numbers on a clean run of this fixture that used no field action), `OK reload x=… y=… money=1100 party=Pip,Moss`, `OK save` |
 | 6 | (end) | `PKFIX: DONE ok=9 fail=0 frames=…`, then the game exits |
 
 Logcat, read-only: `adb -s emulator-5554 logcat -d | grep -E 'PKFIX|companion|susanoo'` (use `logcat -c` before a run).
@@ -93,8 +93,10 @@ A fresh import (new folder name) is a new game for Susanoo's save key: `LOAD non
 
 Only if no gap notice showed (section 0). Read-only checks, then the picks of section 7:
 
-- PARTY: **Pip** (Pebblet, Lv 12, 30/52 HP, moves Nudge and Grow Moss) and **Moss** (Mossling, Lv 9).
-- BAG: **Items** (Tonic ×3, Snare Ball ×5), **Medicine** (Salve ×1), **Key Items** (Fixture Key ×1).
+- PARTY: **Pip** (Pebblet, Lv 12, 30/52 HP, moves Nudge and Grow Moss) and **Moss** (Mossling, Lv 9, 28/49 HP, moves
+  Splash Pat, Ember Dot, **Sky Hop** = `:FLY` and **Glow Lamp** = `:FLASH`).
+- BAG: **Items** (Tonic ×3, Snare Ball ×5, **Ward Spray** = `:REPEL` ×1), **Medicine** (Salve ×1), **Key Items**
+  (Fixture Key ×1, **Fixture Bike** = `:BICYCLE` ×1, **Long Rod** = `:SUPERROD` ×1).
 - Map: **Fixture Field**. HUD over the picture while walking; hidden while the menu (X) is open and during the battle.
 - BATTLE tab during step 4: the player's Pip against a wild **Mossling**, the menu **command** then **fight**.
 
@@ -164,7 +166,44 @@ battle → -1, field → 0, the file's state equal to the A key's reload), and `
 its failed marker off the field). What that cannot check is the panel's button, the app's notices and the core's own
 request bookkeeping.
 
-## 9. Failure triage
+## 9. The field actions: one QUICK MENU tile each
+
+Every field action the companion offers has a positive path in this fixture (a real early game only shows the refusals:
+no field move, no repel, no bike, no rod, no dark map). The QUICK MENU is held open by its hotkey (**L3** by default) and
+shows the tiles the player enabled in PokeDaisy's **SETTINGS → QUICK MENU**; a tile that is missing there is a setting or
+the core, not the fixture. Do these on the free field of a run whose battle is over (section 4's steps 1-4), clearing
+logcat (`adb -s emulator-5554 logcat -c`) before each tap, and read `adb -s emulator-5554 logcat -d | grep PKFIX`.
+
+| QUICK MENU tile | Where in the game | Expect in logcat (`PKFIX:`) | What it changed |
+|---|---|---|---|
+| **HEAL** | anywhere on the field | `FIELD HEAL ok party=2 healed=2 hp=Pip 52/52,Moss 49/49` | Pip was hurt (30/52): the party is healed |
+| **PC** | anywhere on the field | `FIELD PC ok mode=storage party=2` | the game's own PC routine ran (the fixture's is a marker: no PC screen opens) |
+| **FLY** | anywhere on the field | `FIELD FLY ok pick=2,4,8` then `FIELD FLY ok mon=Moss dest=2,4,8` | the region map's pick (fixed, no map screen) and the hidden move used to it |
+| **FLASH** | while the map is dark (it starts dark; **L** - the pad's **L1** - on the field turns the flag back on) | `FIELD FLASH ok mon=Moss dark=true->false` | the map lit: `dark` went `true→false` |
+| **REPEL** | anywhere on the field, once | `FIELD REPEL ok item=REPEL steps=100 bag=1` then `FIELD REPEL bag item=REPEL qty=1->0` | `$PokemonGlobal.repel` = 100 steps, the Ward Spray used up |
+| **BIKE** | on the fixture's map (it allows the bike) | `FIELD BIKE ok state=mounted map=1` (tapping again: `state=dismounted`) | `$PokemonGlobal.bicycle` on / off |
+| **ROD** | facing the water: press **RIGHT** first (the player starts facing right, at the water tile (4, 6)) | `FIELD ROD ok rod=SUPERROD kind=3 water=true bite=fixture` | the fishing scene ran (`pbFishing(true, 3)`; the fixture's is a marker) |
+
+Notes on what each tile's answer means in the app:
+
+- **0 OK**: HEAL shows **Your POKéMON are fully healed.** (the shared text); PC, FLY, FLASH, REPEL, BIKE and ROD are
+  silent and the game's own screen or message is what the player sees (here: the marker).
+- **-1 NOT NOW** (`NOT NOW: GO TO THE MAP`) on the field: REPEL while a repel is still running (tap it twice), or ROD
+  with no water in front (turn **UP**/**DOWN**/**LEFT** with the arrows, then tap). These are the preload's own refusals,
+  and no `FIELD` marker follows them.
+- **-1 NOT NOW** off the field: press **X** (the menu) or start the battle (**C**) and tap any tile: every one is refused
+  before it runs (`-1`, no marker).
+- **-2 THIS GAME CAN'T DO THAT FROM HERE**: the routine, the party move, the bag item, the map flag or the water is
+  missing - this fixture has them all, so on it this answer means the core reached another game.
+
+The same paths are checked on the host without the app: `tests/pokedaisy/verify.sh`'s run F queues all eight codes
+(SAVE and the seven actions) three times - with the menu open, in the battle and on the free field - and checks the
+sixteen refusals, the eight answers, each action's marker and the state it changed (HEAL's HP, REPEL's steps and the
+item, BIKE's flag, FLASH's dark flag, FLY's destination, the rod's water), plus the preload's own `field` flag in its
+snapshots; `host/check_field.rb` calls the routines directly and reads the state back. What that cannot check is the
+tiles themselves, the app's notices and the core's request bookkeeping.
+
+## 10. Failure triage
 
 | Symptom | Likely cause |
 |---|---|
@@ -181,9 +220,12 @@ request bookkeeping.
 | SAVE NOW says `THIS GAME CAN'T SAVE FROM HERE` | the answer was `-2 UNSUPPORTED`: the running game has no `Game.save`/`pbSave`; this fixture always has one, so the core reached another game |
 | SAVE NOW says `THE SAVE FAILED` | the answer was `-3 FAILED`: `Game.save` raised or found no field scene; logcat has `PKFIX: SAVE request failed …` |
 | SAVE NOW says `NOT NOW: GO TO THE MAP`, no `save now: SAVED` | the field is not free (menu, battle, message) or the game never took the request (10 s: the core expires it) |
+| A QUICK MENU tile says `NOT NOW` on the field | the preload's own refusal: REPEL while one is running, ROD with no water in front (turn to the water first); no `FIELD` marker follows |
+| A QUICK MENU tile says `THIS GAME CAN'T DO THAT FROM HERE` | the answer was `-2 UNSUPPORTED`: the game lacks the routine, the party move, the item, the map flag or the water. This fixture has them all (only a repel already running or a rod facing away refuse), so the core reached another game |
+| No `FIELD …` marker after a tile | the preload answered but the routine did not run: `PKFIX: SAVE request failed`-style -3 lines, or the request expired (10 s) before the field was free |
 | A gap notice | companion not in this build (section 0): the rest of the game is still a valid check |
 
-## 10. Not checked (by the agent, on purpose or by limit)
+## 11. Not checked (by the agent, on purpose or by limit)
 
 - Nothing on an emulator or a device; no adb call; no install; no app run; no Susanoo engine run.
 - The engine's own behaviour of the fixture's calls (`Bitmap#get_pixel` values, `blt`, `Audio.bgm_play` on a SoundFont,
@@ -192,5 +234,8 @@ request bookkeeping.
   allows (the mailbox).
 - SAVE NOW (section 8): the host run checks the game's side with a stand-in channel and PokeDaisy's real preload; the
   panel's button, the core's request ids and expiry, and the app's notices were not run.
+- The field actions (section 9): the game's side is checked on the host (run F and `host/check_field.rb`), the QUICK MENU
+  tiles, the app's notices and the core's request bookkeeping were not; FLY's region map and PC's screen are markers, not
+  the games' screens. `host/check_field.rb` and run F are the only place the routines' state changes were read back.
 - The Ruby 3.1 runtime of the engine: the scripts were compiled by Ruby 3.4 only.
 - The PokeDaisy app's import UI and the Library card: read from the code, not run.

@@ -1,11 +1,11 @@
 # Writes the PokeDaisy fixture game folder: Game.ini, Data/Scripts.rxdata, and the synthetic pictures, sounds and
-# song. Called by make.sh (ruby gen_assets.rb OUT STUBS MAIN). Everything is computed here, nothing is copied from
+# song. Called by make.sh (ruby gen_assets.rb OUT SCRIPTS_DIR MAIN). Everything is computed here, nothing is copied from
 # anywhere, so the bytes are the same on every run. RGSS1 (RGSS104E.dll), like tests/game/make.sh.
 require "zlib"
 require "fileutils"
 
-out, stubs_path, main_path = ARGV
-abort "usage: gen_assets.rb OUT STUBS MAIN" unless out && stubs_path && main_path
+out, scripts_dir, main_path = ARGV
+abort "usage: gen_assets.rb OUT SCRIPTS_DIR MAIN" unless out && scripts_dir && main_path
 
 FileUtils.rm_rf(out)
 %w[Data Graphics/Pictures Graphics/Icons Audio/BGM Audio/SE].each { |d| FileUtils.mkdir_p(File.join(out, d)) }
@@ -24,10 +24,12 @@ write(out, "Game.ini", <<~INI)
 INI
 
 # ---- Data/Scripts.rxdata: [id, name, zlib-deflated source] as RGSS1 reads it ------------------------------------------
+# The stubs, the game's field routines, the companion's battle picks, then the scene (which uses them all).
 scripts = [
-  [1, "PokeDaisy fixture: Essentials-shaped stubs", stubs_path],
-  [2, "PokeDaisy fixture: the companion's battle picks", File.join(File.dirname(stubs_path), "battle_picks.rb")],
-  [3, "PokeDaisy fixture: scene", main_path],
+  [1, "PokeDaisy fixture: Essentials-shaped stubs", File.join(scripts_dir, "essentials_stubs.rb")],
+  [2, "PokeDaisy fixture: the field actions' routines", File.join(scripts_dir, "field_actions.rb")],
+  [3, "PokeDaisy fixture: the companion's battle picks", File.join(scripts_dir, "battle_picks.rb")],
+  [4, "PokeDaisy fixture: scene", main_path],
 ].map { |id, name, path| [id, name, Zlib::Deflate.deflate(File.binread(path), 9)] }
 write(out, "Data/Scripts.rxdata", Marshal.dump(scripts))
 

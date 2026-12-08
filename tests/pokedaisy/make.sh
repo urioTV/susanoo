@@ -12,6 +12,6 @@ if [[ "$OUT_ARG" = /* ]]; then OUT="$OUT_ARG"; else OUT="$PWD/$OUT_ARG"; fi
 
 nix shell nixpkgs#ruby nixpkgs#python3 --option builders '' -c bash -euo pipefail -c '
   out="$1"; here="$2"
-  ruby "$here/gen_assets.rb" "$out" "$here/scripts/essentials_stubs.rb" "$here/scripts/main.rb"
+  ruby "$here/gen_assets.rb" "$out" "$here/scripts" "$here/scripts/main.rb"
   python3 "$here/pack_zip.py" "$out" "$out.zip"
 ' _ "$OUT" "$HERE"

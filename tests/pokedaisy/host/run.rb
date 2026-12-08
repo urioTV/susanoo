@@ -6,8 +6,12 @@
 #
 # TIMELINE is "input" (the default: the keys do everything, battle included) or "picks" (the battle's keys are left out:
 # the channel stub's scripted picks drive the battle). CHANNEL_STUB is loaded before the preload, as the app's channel
-# exists before the game loads; the stub then writes what it is given and answers with its scripted picks.
+# exists before the game loads; the stub then writes what it is given and answers with its scripted picks and requests.
 # Prints the PKFIX markers on stdout. Exit 0 when the game ran to its own exit.
+#
+# The requests a run queues are the stub's business, not the runner's: with FIXTURE_REQUEST_SCRIPT=field the same
+# "input" timeline carries the field-action run, whose requests are timed to the keys below (the menu's frames, the
+# battle's, and the free field after them).
 require "json"
 require "zlib"
 require_relative "rgss_mock"

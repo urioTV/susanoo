@@ -475,9 +475,15 @@ they opt in, so the mailbox stays their transport until a build opts in.
   `System.data_directory`), and `tests/pokedaisy/verify.sh` drives the request path
   on the host with PokeDaisy's real preload and a stand-in channel — `-1 NOT_NOW`
   with the menu open and in a battle, `0 OK` on the field, the routine's marker,
-  and the file the answer found. Not run: the app's SAVE NOW button and notices, the
-  core's ids and expiry (`companion_request_abi.rs` covers those in Rust), and a
-  real Essentials game (which the fixture stands in for).
+  and the file the answer found. Its run F queues every request code (SAVE, HEAL,
+  PC, FLY, FLASH, REPEL, BIKE, ROD) three times: off the field each is `-1` with
+  no routine run, on it each is `0` with the game's own routine (a stub of
+  Essentials' one) logging `PKFIX: FIELD …` and changing the fixture's state —
+  the party healed, the repel's steps and item, the bike, the dark map, the fly
+  destination, the water in front. Not run: the app's SAVE NOW and QUICK MENU
+  buttons and notices, the core's ids and expiry (`companion_request_abi.rs`
+  covers those in Rust), and a real Essentials game (which the fixture stands in
+  for).
 - **Variant stubs are not the games.** `variants.rb` stubs the methods the preload
   calls on each engine's objects (the names come from the preload's own code). A
   mismatch with a real game's method names would show as a missing field (guarded
@@ -498,8 +504,8 @@ they opt in, so the mailbox stays their transport until a build opts in.
   `MAX + 1` refused, FLY's destination and WILD's flag crossing both ways) and the
   C header compiles against the library, but no Essentials game has
   answered a request: the snippet above is documented, not run. The fixture in
-  `tests/pokedaisy` answers a SAVE only; HEAL, PC and the field codes above them
-  have no fixture at all.
+  `tests/pokedaisy` answers them all on the host, through stubs of the routines
+  the preload calls; the app's tiles and notices are still only read from the code.
 - **`-42` before the game's first frame.** The "a taker exists" flag is set by the
   preload's first `take_request` of the run, which is a frame hook. A host that
   requests a save before the game has run one frame is told `-42`; ask once the

@@ -3,7 +3,7 @@
 requests.
 
 usage: check_run.py LOG --expect-load {none,found} [--reload-from OTHER_LOG] [--snapshots NDJSON]
-                        [--picks {none,channel}] [--channel-log NDJSON] [--requests NDJSON]
+                        [--picks {none,channel}] [--channel-log NDJSON] [--requests NDJSON] [--field-actions NDJSON]
 Exit 0 when every check passes; each check is printed as ok/FAIL.
 """
 import argparse
@@ -27,6 +27,22 @@ ORDER = [
     "PKFIX: DONE",
 ]
 
+# The request codes, and the marker each one's own routine logs when it runs (a field action's marker means the whole path
+# ran: answered 0, then the game's routine). SAVE's marker is the one the SAVE NOW run checks too.
+FIELD_NAMES = {1: "SAVE", 2: "HEAL", 3: "PC", 4: "FLY", 5: "FLASH", 6: "REPEL", 7: "BIKE", 8: "ROD"}
+FIELD_MARKERS = {
+    1: ["PKFIX: SAVE request ok bytes="],
+    2: ["PKFIX: FIELD HEAL ok"],
+    3: ["PKFIX: FIELD PC ok"],
+    4: ["PKFIX: FIELD FLY ok pick=", "PKFIX: FIELD FLY ok mon="],  # the map's pick, then the hidden move's use
+    5: ["PKFIX: FIELD FLASH ok"],
+    6: ["PKFIX: FIELD REPEL ok", "PKFIX: FIELD REPEL bag"],  # the routine, then the item used up
+    7: ["PKFIX: FIELD BIKE ok"],
+    8: ["PKFIX: FIELD ROD ok"],
+}
+OFF_FIELD = ("menu open", "in battle")
+ON_FIELD = "on the field"
+
 failures = []
 
 
@@ -35,6 +51,23 @@ def _snapshot_bodies(path):
         return []
     with open(path, encoding="utf-8") as fh:
         return [json.loads(line)["json"] for line in fh if line.strip()]
+
+
+def _snapshot_frames(path):
+    """The snapshots as (frame, decoded JSON): the preload's own view of the field at that frame."""
+    if not path:
+        return []
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            entry = json.loads(line)
+            try:
+                out.append((entry["frame"], json.loads(entry["json"])))
+            except (KeyError, ValueError):
+                continue
+    return sorted(out)
 
 
 def check(name, ok, detail=""):
@@ -52,6 +85,7 @@ def main() -> int:
     ap.add_argument("--picks", choices=["none", "channel"], default="none")
     ap.add_argument("--channel-log")
     ap.add_argument("--requests")
+    ap.add_argument("--field-actions")
     args = ap.parse_args()
 
     lines = open(args.log, encoding="utf-8").read().splitlines()
@@ -206,6 +240,75 @@ def main() -> int:
               and state.get("party") == r.group(4).split(","),
               f"request={(state.get('x'), state.get('y'), state.get('money'), state.get('party'))} "
               f"reload={r.groups()[:3] + (r.group(4).split(','),) if r else None}")
+
+    if args.field_actions:
+        # The field-action run: every request code queued three times (menu open, in battle, on the field). Off the field
+        # the preload refuses each with -1 NOT_NOW and nothing runs; on it each answers 0 OK and the game's own routine
+        # logs its marker. The codes' markers are counted in the whole log, so one that ran off the field would show.
+        events = [json.loads(l) for l in open(args.field_actions, encoding="utf-8") if l.strip()]
+        asked = [e for e in events if e["event"] == "request"]
+        answers = [e for e in events if e["event"] == "answer"]
+        refused = [e for e in events if e["event"] == "answer_refused"]
+        want = [(state, code) for state in OFF_FIELD + (ON_FIELD,) for code in sorted(FIELD_NAMES)]
+        check("field: the host queued every request (eight codes x three states)",
+              [(e["state"], e["request"]) for e in asked] == want, f"{len(asked)} requests")
+        check("field: each was answered once, for the id it was taken with",
+              len(answers) == len(want) and not refused, f"{len(answers)} answers, {len(refused)} refused")
+        codes = {(e["state"], e["request"]): e["code"] for e in answers}
+        off = [codes.get((state, code)) for state in OFF_FIELD for code in sorted(FIELD_NAMES)]
+        on = [codes.get((ON_FIELD, code)) for code in sorted(FIELD_NAMES)]
+        check("field: off the field (menu open, in battle) every code is -1 NOT_NOW",
+              len(off) == 16 and all(code == -1 for code in off), str(off))
+        check("field: on the field every code is 0 OK", len(on) == 8 and all(code == 0 for code in on), str(on))
+        for code, markers in sorted(FIELD_MARKERS.items()):
+            for marker in markers:
+                seen = sum(1 for line in pk if line.startswith(marker))
+                check(f"field: {FIELD_NAMES[code]} ran once, and only on the field: {marker}", seen == 1, f"{seen} lines")
+
+        def line_with(marker):
+            return next((line for line in pk if line.startswith(marker)), "")
+
+        check("field: HEAL restored the party's HP (Pip was hurt)",
+              "party=2" in line_with("PKFIX: FIELD HEAL ok") and "Pip 52/52" in line_with("PKFIX: FIELD HEAL ok")
+              and "wounded" not in line_with("PKFIX: FIELD HEAL ok"), line_with("PKFIX: FIELD HEAL ok"))
+        check("field: PC opened the game's own PC screen", "mode=storage" in line_with("PKFIX: FIELD PC ok"),
+              line_with("PKFIX: FIELD PC ok"))
+        check("field: FLY's own map picked a destination", "pick=2,4,8" in line_with("PKFIX: FIELD FLY ok pick="),
+              line_with("PKFIX: FIELD FLY ok pick="))
+        check("field: FLY used the hidden move to that destination",
+              "mon=Moss dest=2,4,8" in line_with("PKFIX: FIELD FLY ok mon="), line_with("PKFIX: FIELD FLY ok mon="))
+        check("field: FLASH lit the dark map", "dark=true->false" in line_with("PKFIX: FIELD FLASH ok"),
+              line_with("PKFIX: FIELD FLASH ok"))
+        check("field: REPEL set the repel's steps", "item=REPEL steps=100" in line_with("PKFIX: FIELD REPEL ok"),
+              line_with("PKFIX: FIELD REPEL ok"))
+        check("field: REPEL used the item up", "qty=1->0" in line_with("PKFIX: FIELD REPEL bag"),
+              line_with("PKFIX: FIELD REPEL bag"))
+        check("field: BIKE mounted on the map that allows it",
+              "state=mounted" in line_with("PKFIX: FIELD BIKE ok"), line_with("PKFIX: FIELD BIKE ok"))
+        rod = line_with("PKFIX: FIELD ROD ok")
+        check("field: ROD fished the water in front", "rod=SUPERROD" in rod and "water=true" in rod, rod)
+
+        if args.snapshots:
+            # The preload's own field_free?, from its snapshots, not the stub's label: the field was not free when the
+            # requests were refused, and free when they were answered.
+            snaps = _snapshot_frames(args.snapshots)
+
+            def field_at(frame):
+                shown = None
+                for when, data in snaps:
+                    if when > frame:
+                        break
+                    shown = data.get("field")
+                return shown
+
+            not_now = [e for e in answers if e["code"] == -1]
+            okay = [e for e in answers if e["code"] == 0]
+            check("field: the preload's snapshots say the field was not free at the refusals",
+                  len(not_now) == 16 and all(field_at(e["answer_frame"]) is False for e in not_now),
+                  str([(e["state"], e["answer_frame"], field_at(e["answer_frame"])) for e in not_now[:3]]))
+            check("field: ... and free at the answers on the field",
+                  len(okay) == 8 and all(field_at(e["answer_frame"]) is True for e in okay),
+                  str([(e["request"], e["answer_frame"], field_at(e["answer_frame"])) for e in okay]))
 
     if failures:
         print(f"RESULT FAIL {len(failures)}: {', '.join(failures)}")
