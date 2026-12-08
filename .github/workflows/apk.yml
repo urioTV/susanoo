@@ -1,11 +1,12 @@
 name: APK
 
-# Builds the Android application on every change, and publishes it on a tag.
+# Publishes only tagged release snapshots. Test builds are on demand.
 #
-#   push to main, pull request, manual run
+#   manual run
 #       a debuggable APK signed with a throwaway debug key, kept as a workflow
 #       artifact for 30 days (for testing, not for players)
-#   tag v*  (for example v0.1.0)
+#   push a v* tag pointing to the current tip of the release branch
+#       (pushing the branch itself does not publish anything)
 #       the release APK, signed with the project's release key from the
 #       repository secrets, attached to a GitHub release whose notes are that
 #       version's section of CHANGELOG.md (a tag with a suffix, such as
@@ -18,9 +19,7 @@ name: APK
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -38,14 +37,26 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.name }}
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Require a tag on the release branch tip
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          release_ref=$(git ls-remote --exit-code origin refs/heads/release) || {
+            echo '::error::Push the release branch before pushing the version tag.'
+            exit 1
+          }
+          if [[ "$(git rev-parse HEAD)" != "${release_ref%%$'\t'*}" ]]; then
+            echo '::error::The version tag must point to the tip of the release branch.'
+            exit 1
+          fi
+
       # The Android SDK, NDK, Rust toolchain and two Ruby builds need room the
       # runner does not have by default.
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
-
-      - uses: actions/checkout@v4
 
       - uses: cachix/install-nix-action@v31
         with:
@@ -58,7 +69,7 @@ jobs:
       - name: Version
         id: version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
             name="${GITHUB_REF_NAME#v}"
             IFS=. read -r major minor patch <<<"${name%%-*}"
             code=$((major * 1000000 + minor * 1000 + patch))
@@ -123,12 +134,17 @@ jobs:
             [ -f "runtime/ruby-android/install/$abi/lib/libruby.so" ] ||
               ABI=$abi nix develop .#default -c ./runtime/ruby-android/build.sh all
           done
-          SYMBOLS_DIR="$RUNNER_TEMP/symbols" nix develop .#default -c ./android/compose/build-apk.sh
+          if [[ "$SIGNING" == release ]]; then
+            export SYMBOLS_DIR="$RUNNER_TEMP/symbols"
+          fi
+          nix develop .#default -c ./android/compose/build-apk.sh
           version="${VERSION_NAME//+/-}"
           mkdir -p dist
           mv android/compose/out/susanoo-compose.apk "dist/susanoo-$version.apk"
-          # The engine on its own, for apps that embed it (engine/PACKAGE.md).
-          ./android/package-engine.sh "$version" "$RUNNER_TEMP/symbols" dist
+          if [[ "$SIGNING" == release ]]; then
+            # The engine on its own, for apps that embed it (engine/PACKAGE.md).
+            ./android/package-engine.sh "$version" "$SYMBOLS_DIR" dist
+          fi
           (cd dist && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
 
       - name: Remove the release key
@@ -145,7 +161,7 @@ jobs:
   release:
     name: publish the release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

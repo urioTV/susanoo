@@ -1292,6 +1292,33 @@ quietly fall back to an engine-less shell.
 Each ABI keeps its own Ruby install and build directory
 (`runtime/ruby-android/install/<abi>`, `runtime/ruby-android/build-<abi>`).
 
+### Publishing a GitHub release
+
+`main` is the development branch. Pushes to `main` and pull requests run CI
+checks but do not build APKs. To build a debug APK on demand, use **Run
+workflow** in the **APK** workflow on GitHub Actions. The `release` branch
+tracks the source snapshot chosen for distribution. For an exact published
+build, check out its version tag.
+
+When a snapshot is ready, update the version and add its `## [X.Y.Z]` section
+to `CHANGELOG.md` on `main`. After CI passes, fast-forward `release` to the
+reviewed commit and push it **before** pushing the annotated version tag:
+
+```sh
+git fetch origin
+git switch release # first time locally: git switch --track origin/release
+git merge --ff-only origin/main # or use the reviewed commit SHA instead
+git push origin release
+git tag -a vX.Y.Z -m 'Susanoo X.Y.Z'
+git push origin refs/tags/vX.Y.Z
+```
+
+A branch push alone does not publish. The APK workflow accepts a pushed `v*`
+tag only if it points to the remote `release` tip when the build starts. It
+then publishes the signed APK, the engine and symbols ZIPs, and `SHA256SUMS`.
+Wait for the workflow to succeed before advancing `release` again. Use a new
+tag for the next release; do not move a published tag.
+
 ### The Compose launcher build (Gradle)
 
 `android/compose/` is the launcher's Gradle build: Kotlin, Jetpack Compose and

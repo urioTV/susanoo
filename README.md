@@ -83,12 +83,15 @@ compatibility beyond what is tested. Known gaps:
 ## Getting started
 
 **Download** the APK from the [latest release](https://github.com/urioTV/susanoo/releases/latest)
-and open it on the device. To build it yourself:
+and open it on the device. To build the release sources yourself, use the
+`release` branch (or check out a specific version tag). `main` is for ongoing
+development.
 
 ```sh
-git clone https://github.com/urioTV/susanoo && cd susanoo
+git clone --branch release https://github.com/urioTV/susanoo.git && cd susanoo
 
-# mkxp-z's Ruby, cross-built for the phone (once; arm64 shown)
+# Host Ruby for the cross-build, then Ruby for Android (arm64 shown)
+nix develop .#engine -c ./runtime/ruby-host/build.sh all
 ABI=arm64-v8a nix develop .#default -c ./runtime/ruby-android/build.sh all
 
 # the APK
