@@ -52,16 +52,25 @@
 //! the game thread does, and a Ruby exception (`longjmp`) never crosses a frame
 //! of this crate (`docs/rust-engine.md`, rules 1, 2 and 5).
 //!
+//! # Save states
+//!
+//! `retro_serialize` takes a state of the running game and `retro_unserialize`
+//! puts one back: the game's Ruby-level state (its `$game_*` globals and the
+//! known Essentials ones), taken and restored by the game's own thread at a
+//! frame boundary (`susanoo-app`'s `quicksave`), wrapped in a versioned
+//! container with the game's fingerprint (`state.rs`). `retro_serialize_size`
+//! answers one size for the whole session. See `docs/libretro.md`.
+//!
 //! # Not supported, by design
 //!
-//! Save states (`retro_serialize_size` is 0 and the serializer is never
-//! called), cheats (a no-op), memory maps (none) and hardware rendering. The
-//! engine's own saves are the game's normal saves, not states.
+//! Cheats (a no-op), memory maps (none) and hardware rendering. The engine's own
+//! saves are the game's normal saves, not states.
 
 pub mod abi;
 mod data_dir;
 mod input;
 mod preload;
+mod state;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -321,6 +330,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// seconds, so this is only a backstop for a thread that is stuck in Ruby.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a save state waits for the game's next safe frame boundary. A game
+/// stuck in Ruby (or one that never reaches `Graphics.update`, such as a script
+/// in a blocking loop) is refused rather than hung on.
+const STATE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The game's folder is the one around its `Game.ini`.
 struct Core {
     gate: Arc<Gate>,
@@ -341,6 +355,14 @@ struct Core {
     pcm: Vec<i16>,
     /// The RetroPad bits the last `retro_run` saw.
     pad: u32,
+    /// The game's identity, for the save states (`state.rs`).
+    fingerprint: state::Fingerprint,
+    /// A frame a save state took out of the gate (the engine was waiting on
+    /// it), which the next `retro_run` shows instead of taking a newer one.
+    held: Option<(u32, u32)>,
+    /// The thread that calls `retro_run`: a state is taken on it, never beside
+    /// it.
+    runner: Option<std::thread::ThreadId>,
     /// The frontend was told the game is over.
     shutdown_sent: bool,
     game: PathBuf,
@@ -375,6 +397,37 @@ fn guarded<R>(fallback: R, name: &str, action: impl FnOnce() -> R) -> R {
 }
 
 impl Core {
+    /// Whether this is the thread that runs the game from the frontend's side.
+    /// The first call claims it; `retro_serialize` and `retro_unserialize` are
+    /// refused anywhere else, because taking the frame the engine waits on from
+    /// another thread would race `retro_run` for it.
+    fn claims_runner(&mut self) -> bool {
+        let current = std::thread::current().id();
+        match self.runner {
+            Some(runner) => runner == current,
+            None => {
+                self.runner = Some(current);
+                true
+            }
+        }
+    }
+
+    /// Takes the frame the engine has published and is waiting on, so the game
+    /// can reach its next frame boundary; the next `retro_run` shows it. Answers
+    /// false when the game ended and has no frame to hand over.
+    fn hold_frame(&mut self) -> bool {
+        if self.held.is_some() {
+            return true;
+        }
+        match self.gate.take(&mut self.front) {
+            Some(size) => {
+                self.held = Some(size);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// One frame of the pad: poll the frontend, read its buttons and hand the
     /// changed ones to the engine as the keys they are.
     fn read_pad(&mut self) {
@@ -691,6 +744,13 @@ fn load(info: *const GameInfo) -> bool {
         opt_into_companion_channel(&source);
     }
 
+    // The game's identity for its save states: hashed before the engine changes
+    // the working directory (the fingerprint names the folder's own files).
+    let fingerprint = state::fingerprint(&game);
+
+    // A save state needs the game's own thread to serve it (`quicksave.rs`).
+    susanoo::quicksave::enable();
+
     prepare_engine();
     susanoo::startup_progress::clear();
 
@@ -799,6 +859,9 @@ fn load(info: *const GameInfo) -> bool {
         mix: Vec::new(),
         pcm: Vec::new(),
         pad: 0,
+        fingerprint,
+        held: None,
+        runner: None,
         shutdown_sent: false,
         game,
     });
@@ -812,6 +875,8 @@ fn unload() {
     if core.stop() && core.sink_installed {
         susanoo::frame_sink::set(None);
     }
+    // Nothing a state took may outlive the game it belonged to.
+    susanoo::quicksave::clear();
     // One game per process, but a failed load must not leave its data root
     // behind for the next caller's diagnostics.
     data_dir::clear();
@@ -963,7 +1028,10 @@ pub extern "C" fn retro_run() {
         // The pad first: what it changed applies to the frame the engine is
         // about to compose.
         core.read_pad();
-        let Some(size) = core.next_frame() else {
+        // A save state took the frame the engine was waiting on (`hold_frame`):
+        // the engine has already composed the next one, so this call shows the
+        // one it took and the next call takes the newer frame.
+        let Some(size) = core.held.take().or_else(|| core.next_frame()) else {
             core.send_shutdown();
             return;
         };
@@ -1032,29 +1100,190 @@ pub extern "C" fn retro_get_region() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_set_controller_port_device(_port: u32, _device: u32) {}
 
-/// `retro_serialize_size`: save states are not supported (0). The engine's
-/// saves are the game's own normal saves, in the frontend's save directory.
+/// `retro_serialize_size`: the buffer a state is written into, one size for the
+/// whole session ([`state::CAPACITY`], 16 MiB), or 0 with no game. A smaller
+/// state is written into it and the rest is zeroed; a state larger than
+/// [`state::PAYLOAD_MAX`] is refused, never truncated.
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_serialize_size() -> usize {
-    0
+    guarded(0, "retro_serialize_size", || {
+        if core().is_some() && susanoo::quicksave::enabled() {
+            state::CAPACITY
+        } else {
+            0
+        }
+    })
 }
 
-/// `retro_serialize`: no states, so nothing is written.
+/// `retro_serialize`: takes a state of the running game into `data`.
+///
+/// It is taken between two frames, on the thread that calls `retro_run`: the
+/// frame the engine is waiting on is shown by the next `retro_run`, and the
+/// game's own thread serves the request at its next frame boundary (the game's
+/// Ruby state, [`state`]). Answers false — with the reason logged — when the
+/// game is not on the field (a battle, a message, a menu, an event, a
+/// transition), when it has no RGSS state to save, when the capture fails, when
+/// the state is larger than the buffer, or when the game does not reach a frame
+/// in [`STATE_TIMEOUT`]. A false is final: nothing was written to the game.
 ///
 /// # Safety
-/// `_data` and `_size` are the frontend's buffer; neither is read or written.
+/// `data` is the frontend's buffer of `size` writable bytes (the size
+/// `retro_serialize_size` answered), or null (refused).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn retro_serialize(_data: *mut c_void, _size: usize) -> bool {
-    false
+pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
+    guarded(false, "retro_serialize", || {
+        let mut slot = core();
+        let Some(core) = slot.as_mut() else {
+            log(log_level::WARN, "retro_serialize: no game is loaded");
+            return false;
+        };
+        if !core.claims_runner() {
+            log(
+                log_level::ERROR,
+                "retro_serialize: called from another thread than retro_run; save states are taken on the thread that runs the game",
+            );
+            return false;
+        }
+        if data.is_null() || size < state::HEADER {
+            log(
+                log_level::ERROR,
+                &format!("retro_serialize: the frontend gave no buffer ({size} bytes)"),
+            );
+            return false;
+        }
+        if !core.hold_frame() {
+            log(
+                log_level::WARN,
+                "retro_serialize: the game has ended and has no frame to hand over",
+            );
+            return false;
+        }
+        let captured = match susanoo::quicksave::capture(STATE_TIMEOUT) {
+            Ok(captured) => captured,
+            Err(failure) => {
+                log(
+                    log_level::WARN,
+                    &format!(
+                        "retro_serialize refused ({}): {}",
+                        failure.code, failure.message
+                    ),
+                );
+                return false;
+            }
+        };
+        // SAFETY: `data` is the frontend's buffer of `size` writable bytes (the
+        // caller's guarantee) and the header write below stays inside it.
+        let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), size) };
+        match state::write(out, &captured.payload, &core.fingerprint) {
+            Ok(written) => {
+                log(
+                    log_level::WARN,
+                    &format!(
+                        "retro_serialize: a state of {written} bytes was taken{}",
+                        if captured.skipped.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                " (left out: {})",
+                                captured
+                                    .skipped
+                                    .iter()
+                                    .map(String::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            )
+                        }
+                    ),
+                );
+                true
+            }
+            Err(error) => {
+                log(
+                    log_level::WARN,
+                    &format!("retro_serialize refused: {error}"),
+                );
+                false
+            }
+        }
+    })
 }
 
-/// `retro_unserialize`: no states, so nothing is loaded.
+/// `retro_unserialize`: puts a state back into the running game.
+///
+/// The container is checked first (its magic, format, the game's fingerprint,
+/// its length); then the state is handed to the game's own thread, which applies
+/// it at its next safe frame boundary and rebuilds the scene. Answers false with
+/// the reason logged when the state is not this game's, when the game is not on
+/// the field, or when it does not reach a frame in [`STATE_TIMEOUT`]. A refused
+/// state changes nothing.
 ///
 /// # Safety
-/// `_data` and `_size` are the frontend's buffer; neither is read.
+/// `data` is the frontend's buffer of `size` readable bytes, or null (refused).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn retro_unserialize(_data: *const c_void, _size: usize) -> bool {
-    false
+pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
+    guarded(false, "retro_unserialize", || {
+        let mut slot = core();
+        let Some(core) = slot.as_mut() else {
+            log(log_level::WARN, "retro_unserialize: no game is loaded");
+            return false;
+        };
+        if data.is_null() || size == 0 {
+            log(
+                log_level::ERROR,
+                "retro_unserialize: the frontend passed no state",
+            );
+            return false;
+        }
+        if !core.claims_runner() {
+            log(
+                log_level::ERROR,
+                "retro_unserialize: called from another thread than retro_run; save states are loaded on the thread that runs the game",
+            );
+            return false;
+        }
+        // SAFETY: `data` is the frontend's buffer of `size` readable bytes (the
+        // caller's guarantee); the state's payload is copied out of it.
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
+        let payload = match state::read(bytes, &core.fingerprint) {
+            Ok(payload) => payload.to_vec(),
+            Err(error) => {
+                log(
+                    log_level::WARN,
+                    &format!("retro_unserialize refused: {error}"),
+                );
+                return false;
+            }
+        };
+        if !core.hold_frame() {
+            log(
+                log_level::WARN,
+                "retro_unserialize: the game has ended and has no frame to hand over",
+            );
+            return false;
+        }
+        match susanoo::quicksave::restore(&payload, STATE_TIMEOUT) {
+            Ok(()) => {
+                log(
+                    log_level::WARN,
+                    &format!(
+                        "retro_unserialize: a state of {} bytes was loaded",
+                        payload.len()
+                    ),
+                );
+                true
+            }
+            Err(failure) => {
+                log(
+                    log_level::WARN,
+                    &format!(
+                        "retro_unserialize refused ({}): {}",
+                        failure.code, failure.message
+                    ),
+                );
+                false
+            }
+        }
+    })
 }
 
 /// `retro_cheat_set`: no cheats. A later companion may use this as the game's

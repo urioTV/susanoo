@@ -29,6 +29,8 @@ susanoo-core.workspace = true
 susanoo-input = { path = "../susanoo-input" }
 # The engine's host configuration the core writes into the save directory.
 serde_json.workspace = true
+# A save state's game fingerprint (`state.rs`).
+sha2 = "0.10"
 
 [dev-dependencies]
 # The test game's Scripts.rxdata: a Marshal pack of zlib sections, as RPG Maker

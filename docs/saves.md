@@ -8,6 +8,11 @@ core the frontend's save directory (`docs/android.md`, "Save data";
 `docs/libretro.md`). This document is the referee for what the engine does with
 save files and what it deliberately does not.
 
+A **save state** is a different thing from these saves: it is the running
+game's Ruby-level state, taken between frames, and the libretro core's
+`retro_serialize` (see `docs/libretro.md`, "Save states"). It is never written
+by the engine and never replaces a game's save.
+
 ## The two kinds of save code
 
 - **Essentials v19 and newer, Reborn and Rejuvenation** decide the location
