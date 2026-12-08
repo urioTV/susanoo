@@ -18,11 +18,12 @@
  * SUSANOO_COMPANION_MAX_SNAPSHOT_BYTES of JSON) and one pending pick.
  *
  * Requests are the other direction: susanoo_companion_request queues one thing the
- * host asks the game to do (today: save itself), and susanoo_companion_request_result
- * reports the game's own answer code for it. One request at a time; every accepted one
- * has a fresh id; a request the game does not take within ten seconds (wall clock) is
- * answered SUSANOO_COMPANION_ANSWER_EXPIRED by the core. Susanoo never runs the save:
- * the game's preload does, in Ruby, on the game thread.
+ * host asks the game to do (save itself, heal the party, open the PC), and
+ * susanoo_companion_request_result reports the game's own answer code for it. One
+ * request at a time; every accepted one has a fresh id; a request the game does not
+ * take within ten seconds (wall clock) is answered SUSANOO_COMPANION_ANSWER_EXPIRED by
+ * the core. Susanoo never runs the routine: the game's preload does, in Ruby, on the
+ * game thread.
  *
  * Copyright (C) the Susanoo authors. GPL-3.0-or-later.
  */
@@ -85,9 +86,11 @@ extern "C" {
  * Requests: the one thing the host asks the game to do. The game's own routine runs it
  * inside the preload (on the game thread); Susanoo only carries the request and the
  * number the game answered with. The meaning of a request is the host's business, not
- * this library's.
+ * this library's: the core validates the code and transports it, nothing more.
  */
 #define SUSANOO_COMPANION_REQUEST_SAVE 1u /* the game saves through its own routine; arg is reserved, pass 0 */
+#define SUSANOO_COMPANION_REQUEST_HEAL 2u  /* the game heals the party through its own routine (e.g. Essentials' pbHealAll / $player.heal_party) */
+#define SUSANOO_COMPANION_REQUEST_PC 3u    /* the game opens its own Pokémon storage PC on the field (e.g. Essentials' pbPokeCenterPC) */
 
 /* susanoo_companion_request results: 0 queued (*out_id is written), or these. */
 #define SUSANOO_COMPANION_REQUEST_ACCEPTED 0  /* queued: *out_id names it */
@@ -100,7 +103,7 @@ extern "C" {
 #define SUSANOO_COMPANION_REQUEST_UNKNOWN (-41) /* not the latest request */
 
 /* The answer code (susanoo_companion_request_result's *out_code), once answered. */
-#define SUSANOO_COMPANION_ANSWER_OK 0          /* the game saved */
+#define SUSANOO_COMPANION_ANSWER_OK 0          /* the game ran its routine */
 #define SUSANOO_COMPANION_ANSWER_NOT_NOW (-1)  /* not on the field / busy: may retry */
 #define SUSANOO_COMPANION_ANSWER_UNSUPPORTED (-2) /* the game has no such routine */
 #define SUSANOO_COMPANION_ANSWER_FAILED (-3)      /* the routine raised or returned false */

@@ -6,10 +6,11 @@
 
 use susanoo::companion;
 use susanoo::companion::abi::{
-    REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY, REQUEST_NO_GAME, REQUEST_PENDING,
-    REQUEST_SAVE, REQUEST_UNKNOWN, susanoo_companion_request, susanoo_companion_request_result,
+    REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY, REQUEST_HEAL, REQUEST_NO_GAME, REQUEST_PC,
+    REQUEST_PENDING, REQUEST_SAVE, REQUEST_UNKNOWN, susanoo_companion_request,
+    susanoo_companion_request_result,
 };
-use susanoo::companion::request::{OK, UNSUPPORTED};
+use susanoo::companion::request::{FAILED, OK, UNSUPPORTED};
 use susanoo_ruby::vm::{Options, Vm};
 
 /// A stand-in for the app's preload: it defines a probe and nothing else, so the
@@ -24,9 +25,15 @@ RequestProbe::RESULTS[:protocol] = SusanooCompanionChannel.protocol
 
 /// Queues a SAVE through the C ABI; the code and the id it wrote.
 fn request_save() -> (i32, u64) {
+    request_kind(REQUEST_SAVE)
+}
+
+/// Queues `kind` (with its reserved argument 0) through the C ABI; the code and
+/// the id it wrote.
+fn request_kind(kind: u32) -> (i32, u64) {
     let mut id = 0u64;
     // SAFETY: `id` is a valid local for the call.
-    let code = unsafe { susanoo_companion_request(REQUEST_SAVE, 0, &mut id) };
+    let code = unsafe { susanoo_companion_request(kind, 0, &mut id) };
     (code, id)
 }
 
@@ -141,4 +148,33 @@ fn the_preload_takes_a_request_and_answers_it_with_the_games_code() {
     let (code, last) = request_save();
     assert_eq!(code, REQUEST_ACCEPTED);
     assert!(last > next);
+    assert!(
+        ruby.eval::<bool>(&format!(
+            "SusanooCompanionChannel.answer_request({last}, 0)"
+        ))
+        .expect("answer")
+    );
+
+    // HEAL and PC cross the same Ruby side as SAVE: the code and its reserved
+    // argument arrive unchanged in `[id, request, arg]`, and the game's answer is
+    // reported verbatim. The core never interprets either code.
+    assert_eq!((REQUEST_HEAL, REQUEST_PC), (2, 3));
+    for (kind, code) in [(REQUEST_HEAL, 2), (REQUEST_PC, 3)] {
+        let (queued, id) = request_kind(kind);
+        assert_eq!(queued, REQUEST_ACCEPTED, "kind {code} queued");
+        let taken: String = ruby
+            .eval(
+                r#"
+                request = SusanooCompanionChannel.take_request
+                [request[0], request[1], request[2]].join(" ")
+                "#,
+            )
+            .expect("take");
+        assert_eq!(taken, format!("{id} {code} 0"), "the code crosses verbatim");
+        assert!(
+            ruby.eval::<bool>(&format!("SusanooCompanionChannel.answer_request({id}, -3)"))
+                .expect("answer")
+        );
+        assert_eq!(request_result(id), (REQUEST_ANSWERED, FAILED));
+    }
 }

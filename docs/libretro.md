@@ -253,14 +253,15 @@ final `libsusanoo_libretro.so` (release and Android):
 susanoo_companion_protocol()
 susanoo_companion_read(after_seq, buf, cap, out)
 susanoo_companion_submit(pick)
-susanoo_companion_request(request, arg, out_id)          /* the game saves itself */
+susanoo_companion_request(request, arg, out_id)          /* save, heal or open the PC, the game's own way */
 susanoo_companion_request_result(id, out_code)           /* the game's own code */
 ```
 
-The last two are how a frontend asks the game to save through the game's own
-routine instead of save-stating the core (there is no `retro_serialize`), and how
-it reads back the number the game answered with; `docs/companion-channel.md`,
-*Requests*, has the codes and the preload side.
+The last two are how a frontend asks the game to run one of its own routines —
+save, heal the party, open its storage PC (`SUSANOO_COMPANION_REQUEST_*`) —
+instead of save-stating the core (there is no `retro_serialize`), and how it reads
+back the number the game answered with; `docs/companion-channel.md`, *Requests*,
+has the codes and the preload side.
 
 Their C header is `crates/susanoo-app/include/susanoo_companion.h`; the protocol
 and the pick/refusal codes are documented in `docs/companion-channel.md`. The

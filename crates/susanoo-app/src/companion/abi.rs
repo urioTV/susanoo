@@ -11,7 +11,8 @@
 //! - [`susanoo_companion_submit`]: a pick, naming the token of the snapshot it
 //!   answers.
 //! - [`susanoo_companion_request`]: queues one typed request to the game ("save
-//!   yourself", `request.rs`) and returns its id.
+//!   yourself", "heal the party", "open the PC": `request.rs`) and returns its
+//!   id.
 //! - [`susanoo_companion_request_result`]: whether that request is still pending,
 //!   and the game's own answer code once it is not.
 //!
@@ -46,9 +47,13 @@ pub const PANIC: i32 = -100;
 /// `susanoo_companion_submit`: the pick was accepted (it waits for the game).
 pub const SUBMIT_ACCEPTED: i32 = 0;
 
-/// The one request kind so far (`SUSANOO_COMPANION_REQUEST_SAVE`): the game saves
-/// through its own save routine.
+/// The request kinds (`SUSANOO_COMPANION_REQUEST_*`): the game saves through its
+/// own save routine.
 pub const REQUEST_SAVE: u32 = request::SAVE;
+/// The game heals the party through its own routine.
+pub const REQUEST_HEAL: u32 = request::HEAL;
+/// The game opens its own Pokémon storage PC on the field.
+pub const REQUEST_PC: u32 = request::PC;
 /// `susanoo_companion_request`: the request was queued; `*out_id` is its id.
 pub const REQUEST_ACCEPTED: i32 = 0;
 /// `susanoo_companion_request`: another request is queued or taken, unanswered.
@@ -198,8 +203,9 @@ pub unsafe extern "C" fn susanoo_companion_submit(pick: *const SusanooCompanionP
     })
 }
 
-/// Queues one typed request for the game — today only [`REQUEST_SAVE`], "save
-/// yourself through your own routine" — and writes its non-zero id to `out_id`.
+/// Queues one typed request for the game — [`REQUEST_SAVE`], [`REQUEST_HEAL`] or
+/// [`REQUEST_PC`], each "through your own routine" — and writes its non-zero id
+/// to `out_id`.
 /// The game's preload takes it with `SusanooCompanionChannel.take_request` on the
 /// game thread and answers with `answer_request`; the answer is read with
 /// [`susanoo_companion_request_result`].

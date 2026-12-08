@@ -20,7 +20,8 @@
 //! `battle_id`, `battler` and `menu_id` are Integers or nil; `menu` is a String
 //! or nil. `menu_id` is the game's menu entry counter (see `channel.rs`).
 //! `take_request` and `answer_request` are the game's side of the host's requests
-//! (`request.rs`): a request is taken once, and its answer is the game's own code.
+//! (`request.rs`): a request is taken once, its `request` is a protocol code (1
+//! SAVE, 2 HEAL, 3 PC, `request::*`), and its answer is the game's own code.
 
 use magnus::value::ReprValue;
 use magnus::{Error, RHash, RString, Ruby, Value};
@@ -97,9 +98,10 @@ fn take_action(
 }
 
 /// `take_request`: the request the host queued, as `[id, request, arg]`, or nil
-/// when there is none. Taking it forgets it; the game answers it by its id. Every
-/// call — taken or not — registers this run as having a request taker, which is
-/// what lets the host queue one (`request.rs`).
+/// when there is none. `request` is the protocol code (1 SAVE, 2 HEAL, 3 PC) and
+/// `arg` is its reserved argument (0 today). Taking it forgets it; the game answers
+/// it by its id. Every call — taken or not — registers this run as having a request
+/// taker, which is what lets the host queue one (`request.rs`).
 fn take_request(ruby: &Ruby) -> Result<Value, Error> {
     // The lock is released before the Array is built: no Ruby runs with it held.
     let taken = channel::shared().take_request(std::time::Instant::now());

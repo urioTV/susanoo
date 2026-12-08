@@ -24,7 +24,7 @@ game. Nothing game-specific is re-implemented in Rust.
 | `crates/susanoo-app/src/companion.rs` | `enable_pokedaisy_preload`, the opt-in branch of `install`, `clear` |
 | `crates/susanoo-app/tests/companion_abi.rs` | Rust: the C-ABI (atomic read, tokened picks, async reads) |
 | `crates/susanoo-app/tests/companion_channel_vm.rs` | Rust: the Ruby glue in a real VM (one test; one VM per process) |
-| `crates/susanoo-app/tests/companion_request_abi.rs` | Rust: the request C-ABI end to end (queue, busy, take, answer, expiry, new run) |
+| `crates/susanoo-app/tests/companion_request_abi.rs` | Rust: the request C-ABI end to end (queue, busy, take, answer, expiry, new run, all three codes) |
 | `crates/susanoo-app/tests/companion_request_vm.rs` | Rust: `take_request`/`answer_request` in a real VM (one test; one VM per process) |
 | `crates/susanoo-app/tests/companion_fixtures.rs` | Rust: the snapshots the preload emits on each variant, through the channel |
 | `crates/susanoo-app/tests/companion_launcher_vm.rs` | Rust: without the opt-in, the launcher's companion installs as before |
@@ -140,15 +140,25 @@ the engine (`ruby_host.rs`): the libretro shim in the sibling worktree
 Magnus module, as the launcher does. A C game-side entry would have no consumer, so
 it is not part of the ABI.
 
-## Requests: asking the game to save itself
+## Requests: asking the game to save, heal or open its PC
 
-A **request** is the one thing the host asks the game to *do*. So far there is one
-kind, `SUSANOO_COMPANION_REQUEST_SAVE`: the host wants a save, and the game makes
-it through **its own save routine**, in its own Ruby, at a moment it chooses. This
-is deliberately not an emulator save state (`retro_serialize` was reverted): the
-file the game writes is the game's, with its own correctness rules, and what SAVE
-means in Essentials is the *host's* knowledge, not Susanoo's. Susanoo carries the
-request, the id and the number the game answered with, and nothing else.
+A **request** is the one thing the host asks the game to *do*. Three codes so far,
+all carried the same way and all run by **the game's own Ruby**, at a moment it
+chooses:
+
+| Code | Constant | The host asks for | Essentials' own routine (the host's choice) |
+|---|---|---|---|
+| `1` | `SUSANOO_COMPANION_REQUEST_SAVE` | a save | `Game.save` on v20+, `pbSave` on older ones |
+| `2` | `SUSANOO_COMPANION_REQUEST_HEAL` | the party healed | `pbHealAll` / `$player.heal_party` |
+| `3` | `SUSANOO_COMPANION_REQUEST_PC` | the game's own Pokémon storage PC, opened on the field | `pbPokeCenterPC` |
+
+The right column is the **host's** knowledge, not Susanoo's. The core validates that
+a code is one of the three and transports it with its id and its answer; it never
+learns what SAVE, HEAL or PC means, and a code outside the table is refused
+`-3 BAD_CODE`. A save request is deliberately not an emulator save state
+(`retro_serialize` was reverted): the file the game writes is the game's, with its
+own correctness rules. Susanoo carries the request, the id and the number the game
+answered with, and nothing else.
 
 State: `crates/susanoo-app/src/companion/request.rs` (plain Rust, in the same
 mutex as the snapshot and the pick). The Ruby side and the C side reach it the
@@ -167,15 +177,19 @@ SusanooCompanionChannel.answer_request(id, code)
 
 `take_request` is called every frame from the preload's `Graphics.update` hook, as
 `take_action` is; it returns `nil` when there is nothing to take, and it never
-raises. A request is taken once. `answer_request` must be given the id it took;
-the game's codes are `0` OK, `-1` NOT_NOW (not on the field, busy — retry), `-2`
-UNSUPPORTED (the game has no such routine) and `-3` FAILED (the routine raised or
-returned false). `-4` is the core's own and is refused from Ruby.
+raises. The `request` it hands over is one of the three codes above. A request is
+taken once. `answer_request` must be given the id it took; the game's codes are
+`0` OK, `-1` NOT_NOW (not on the field, busy — retry), `-2` UNSUPPORTED (the game
+has no such routine) and `-3` FAILED (the routine raised or returned false). `-4`
+is the core's own and is refused from Ruby.
 
 ### Host side: queueing one and reading the answer (C-ABI, any thread, no Ruby)
 
 ```c
-#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* arg is reserved: pass 0 */
+#define SUSANOO_COMPANION_REQUEST_SAVE 1u   /* the game saves through its own routine */
+#define SUSANOO_COMPANION_REQUEST_HEAL 2u   /* the game heals the party through its own routine */
+#define SUSANOO_COMPANION_REQUEST_PC 3u     /* the game opens its own Pokémon storage PC */
+/* arg is reserved for every kind: pass 0. */
 
 #define SUSANOO_COMPANION_REQUEST_ACCEPTED 0     /* queued: *out_id written */
 #define SUSANOO_COMPANION_REQUEST_BUSY (-40)     /* one is queued/taken, unanswered */
@@ -194,11 +208,12 @@ int32_t susanoo_companion_request(uint32_t request, int32_t arg, uint64_t *out_i
 int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 ```
 
-- **`request`** queues one request and writes a fresh, non-zero id. Results: `0`
-  queued; `-2` a null `out_id`; `-3` a request code this protocol does not have;
-  `-40` another request is queued or taken and unanswered; `-42` the game never
-  took a request this run, so its preload does not support requests. A request is
-  *not* treated as "there is a game running": that is what the snapshot is for.
+- **`request`** queues one request of any of the three kinds and writes a fresh,
+  non-zero id. Results: `0` queued; `-2` a null `out_id`; `-3` a request code this
+  protocol does not have; `-40` another request is queued or taken and unanswered;
+  `-42` the game never took a request this run, so its preload does not support
+  requests. A request is *not* treated as "there is a game running": that is what
+  the snapshot is for. The rules below are the same for every kind.
 - **`request_result`** reports how it stands: `1` pending (queued, or taken and
   running), `0` answered with `*out_code` written (one of the `ANSWER_*` codes —
   the game's own, or the core's `-4`), `-41` an id that is not the latest (a newer
@@ -219,16 +234,20 @@ int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 
 ### A reference preload snippet (the HOST's code, not Susanoo's)
 
-What "SAVE" means is decided here, in the host's Ruby, and nowhere else. This is
-the shape a PokeDaisy preload would use: take a request every frame, refuse when
-the game is not on the field, and call the game's own routine — `Game.save` on
-Essentials v20+, `pbSave` on older ones — then answer with the game's result.
+What SAVE, HEAL and PC mean is decided here, in the host's Ruby, and nowhere else.
+This is the shape a PokeDaisy preload would use: take a request every frame, refuse
+when the game is not on the field, call the game's own routine for the code, then
+answer with the game's result.
 
 ```ruby
-# PokeDaisy's preload, not Susanoo. Included for illustration; not applied by this
-# repository and not part of the channel's contract.
+# PokeDaisy's preload, not Susanoo. HOST code: the three request codes and the
+# routine each one runs are this file's business, not the channel's. Included for
+# illustration; not applied by this repository and not part of the contract.
 module PokeDaisyRequests
   SAVE = 1        # SusanooCompanionChannel request code: SUSANOO_COMPANION_REQUEST_SAVE
+  HEAL = 2        # SUSANOO_COMPANION_REQUEST_HEAL
+  PC   = 3        # SUSANOO_COMPANION_REQUEST_PC
+  KINDS = [SAVE, HEAL, PC].freeze
   OK = 0
   NOT_NOW = -1
   UNSUPPORTED = -2
@@ -246,26 +265,38 @@ module PokeDaisyRequests
     SusanooCompanionChannel.answer_request(id, run(kind))
   end
 
+  # One code, one answer. A routine that returns at once (SAVE, HEAL) is answered
+  # in this frame; PC runs the game's storage scene until the player leaves it, so
+  # its answer comes when it returns (a taken request has no core deadline).
   def run(kind)
-    return UNSUPPORTED unless kind == SAVE
+    return UNSUPPORTED unless KINDS.include?(kind)
     return NOT_NOW unless on_the_field?
 
-    save = save_routine
-    return UNSUPPORTED if save.nil?
+    routine = routine_for(kind)
+    return UNSUPPORTED if routine.nil?
 
     # The routine is the game's: only an explicit false (or a raise, below) is a
-    # failure, since some builds end a save with nil.
-    save.call == false ? FAILED : OK
+    # failure, since some builds end a routine with nil.
+    routine.call == false ? FAILED : OK
   rescue SystemExit
     raise                       # a game that must stop still stops
   rescue Exception => error     # the engine's MKXPError is not a StandardError
-    warn("request: the save raised #{error.class}: #{error.message}")
+    warn("request: kind #{kind} raised #{error.class}: #{error.message}")
     FAILED
   end
 
+  # The game's own routine for a code, or nil when this build has none.
+  def routine_for(kind)
+    case kind
+    when SAVE then save_routine
+    when HEAL then heal_routine
+    when PC   then pc_routine
+    end
+  end
+
   # "On the field" is the host's judgement: a map scene, a player, no message
-  # window and no menu. Saving mid-battle or mid-message is the game's problem to
-  # refuse, so only the obvious states are accepted here.
+  # window and no menu. Saving, healing or opening the PC mid-battle or mid-message
+  # is the game's problem to refuse, so only the obvious states are accepted here.
   def on_the_field?
     return false unless defined?($scene) && $scene.is_a?(Scene_Map)
     return false if defined?($game_temp) && $game_temp && $game_temp.message_window_showing
@@ -281,17 +312,38 @@ module PokeDaisyRequests
       -> { main.send(:pbSave) }
     end
   end
+
+  # Essentials' `pbHealAll` (a private top-level method), or the player's own
+  # `heal_party` on a build that has it. `pbHealAll` returns nil, which is a
+  # success, so it is only ever compared against false.
+  def heal_routine
+    main = TOPLEVEL_BINDING.receiver
+    if main.respond_to?(:pbHealAll, true)
+      -> { main.send(:pbHealAll) }
+    elsif defined?($player) && $player.respond_to?(:heal_party)
+      -> { $player.heal_party }
+    end
+  end
+
+  # Essentials' `pbPokeCenterPC` (a private top-level method): it opens the game's
+  # own storage scene and returns when the player leaves it.
+  def pc_routine
+    main = TOPLEVEL_BINDING.receiver
+    -> { main.send(:pbPokeCenterPC) } if main.respond_to?(:pbPokeCenterPC, true)
+  end
 end
 
 # The preload's existing Graphics.update wrapper calls PokeDaisyRequests.tick.
 ```
 
-Rules the snippet keeps, which any preload must keep: answer in the frame it took
-(`answer_request` with the id `take_request` returned), never take twice, answer
-`-2` when the game has no such routine rather than raising, and answer `-3` for a
-raised or false routine instead of leaving the host waiting. It also never writes
-into the game's folder: the save file is the game's own, written by the game's own
-routine, and the log line is `warn` (the engine's stderr), not a new file.
+Rules the snippet keeps, which any preload must keep for every kind: answer with the
+id `take_request` returned (in that frame for a routine that returns at once, when it
+returns for one that runs a scene, as PC does), never take twice, answer `-2` when
+the game has no such routine rather than raising, and answer `-3` for a raised or
+false routine instead of leaving the host waiting. It also never writes into the
+game's folder: the save file is the game's own, written by the game's own routine,
+the PC is the game's own, and the log line is `warn` (the engine's stderr), not a
+new file.
 
 
 ## Opt-in and ordering
@@ -413,9 +465,10 @@ they opt in, so the mailbox stays their transport until a build opts in.
   binding that cannot give one must pass nil and gets no picks (safe).
 - **Requests are new and unexercised by a game.** `request.rs`, the two C
   functions and the two Ruby methods are unit- and VM-tested (queue, busy,
-  unknown, expiry, answer, new run) and the C header compiles against the
-  library, but no Essentials game has answered a SAVE: the snippet above is
-  documented, not run.
+  unknown, expiry, answer, new run, and all three codes SAVE/HEAL/PC crossing both
+  ways) and the C header compiles against the library, but no Essentials game has
+  answered a request: the snippet above is documented, not run. The fixture in
+  `tests/pokedaisy` answers a SAVE only; HEAL and PC have no fixture at all.
 - **`-42` before the game's first frame.** The "a taker exists" flag is set by the
   preload's first `take_request` of the run, which is a frame hook. A host that
   requests a save before the game has run one frame is told `-42`; ask once the
@@ -423,8 +476,8 @@ they opt in, so the mailbox stays their transport until a build opts in.
   retry.
 - **A taken request has no core deadline.** A preload that takes one and never
   answers leaves the host at `PENDING` until the run ends. The preload must answer
-  in the same frame (the snippet does), and the frontend should still bound its
-  own wait.
+  as soon as it has its code — the same frame for SAVE and HEAL, when the scene PC
+  opens returns for PC — and the frontend should still bound its own wait.
 - **Expiry is wall clock.** A device that stalls for ten seconds between queueing
   and the game's next frame gets `-4` even though the game was alive; the host may
   simply ask again.

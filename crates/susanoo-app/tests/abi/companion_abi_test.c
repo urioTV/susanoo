@@ -50,8 +50,10 @@ int main(void) {
   CHECK(SUSANOO_COMPANION_NO_BATTLER == -1);
   CHECK(SUSANOO_COMPANION_MENU_BAG == 4u);
 
-  /* The request side: one kind, one code per outcome, and the answer codes. */
+  /* The request side: the three kinds, one code per outcome, and the answer codes. */
   CHECK(SUSANOO_COMPANION_REQUEST_SAVE == 1u);
+  CHECK(SUSANOO_COMPANION_REQUEST_HEAL == 2u);
+  CHECK(SUSANOO_COMPANION_REQUEST_PC == 3u);
   CHECK(SUSANOO_COMPANION_REQUEST_ACCEPTED == 0);
   CHECK(SUSANOO_COMPANION_REQUEST_PENDING == 1);
   CHECK(SUSANOO_COMPANION_REQUEST_BUSY == -40);
@@ -99,9 +101,14 @@ int main(void) {
   uint64_t id = 1234;
   CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_SAVE, 0, NULL) ==
         SUSANOO_COMPANION_BAD_ARGUMENT);
-  CHECK(susanoo_companion_request(2, 0, &id) == SUSANOO_COMPANION_BAD_CODE);
+  CHECK(susanoo_companion_request(0, 0, &id) == SUSANOO_COMPANION_BAD_CODE);
+  CHECK(susanoo_companion_request(4, 0, &id) == SUSANOO_COMPANION_BAD_CODE);
   CHECK(id == 1234);
   CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_SAVE, 0, &id) ==
+        SUSANOO_COMPANION_REQUEST_NO_GAME);
+  CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_HEAL, 0, &id) ==
+        SUSANOO_COMPANION_REQUEST_NO_GAME);
+  CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_PC, 0, &id) ==
         SUSANOO_COMPANION_REQUEST_NO_GAME);
   CHECK(susanoo_companion_request_result(1234, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
   int32_t answer = 99;

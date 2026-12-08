@@ -1,11 +1,12 @@
-//! The host's requests to the game: "save yourself", through the game's own
-//! routine.
+//! The host's requests to the game: "save yourself", "heal the party", "open the
+//! PC", through the game's own routines.
 //!
 //! Everything else in the channel runs one way: the game publishes snapshots and
 //! takes picks. A *request* is the host asking the game to do one thing, and the
 //! answer is the game's own: the number its routine returned. Nothing here knows
-//! what a save is — what SAVE means in Essentials lives in the host's preload
-//! (`docs/companion-channel.md`), never in Susanoo.
+//! what a save, a heal or a PC is — what those codes mean in Essentials lives in
+//! the host's preload (`docs/companion-channel.md`), never in Susanoo: this module
+//! only validates the codes and carries them.
 //!
 //! # Rules
 //!
@@ -36,9 +37,21 @@
 
 use std::time::{Duration, Instant};
 
-/// The request kinds (the C-ABI's `SUSANOO_COMPANION_REQUEST_*`). Only one so
-/// far: the game saves through its own save routine.
+/// The request kinds (the C-ABI's `SUSANOO_COMPANION_REQUEST_*`): the game saves
+/// through its own save routine.
 pub const SAVE: u32 = 1;
+/// The game heals the party through its own routine (the host's preload decides
+/// which: Essentials' `pbHealAll` / `$player.heal_party`).
+pub const HEAL: u32 = 2;
+/// The game opens its own Pokémon storage PC on the field (Essentials'
+/// `pbPokeCenterPC`).
+pub const PC: u32 = 3;
+
+/// Whether `request` is a kind this protocol carries. The kinds are data: the
+/// core validates the code and never interprets it.
+pub fn known(request: u32) -> bool {
+    matches!(request, SAVE | HEAL | PC)
+}
 
 /// How long a queued request waits for the game to take it (wall clock).
 pub const REQUEST_TTL: Duration = Duration::from_secs(10);
@@ -65,9 +78,9 @@ fn answerable(code: i32) -> bool {
 pub struct Pending {
     /// Non-zero, fresh per request across runs: the answer names it.
     pub id: u64,
-    /// The request kind ([`SAVE`]).
+    /// The request kind ([`SAVE`], [`HEAL`], [`PC`]).
     pub request: u32,
-    /// The kind's argument (unused by [`SAVE`]; reserved).
+    /// The kind's argument (reserved: every kind so far passes 0).
     pub arg: i32,
 }
 
@@ -150,7 +163,7 @@ impl Requests {
     /// Queues `request` (with its typed `arg`) for the game. `Ok(id)` is the
     /// fresh non-zero id the answer will name.
     pub fn request(&mut self, request: u32, arg: i32, now: Instant) -> Result<u64, Refusal> {
-        if request != SAVE {
+        if !known(request) {
             return Err(Refusal::Unknown);
         }
         if !self.taker {
@@ -258,9 +271,10 @@ mod tests {
         let now = Instant::now();
         let mut requests = Requests::new();
         assert_eq!(requests.request(SAVE, 0, now), Err(Refusal::NoGame));
-        assert_eq!(requests.request(2, 0, now), Err(Refusal::Unknown));
+        assert_eq!(requests.request(4, 0, now), Err(Refusal::Unknown));
         game_takes(&mut requests, now);
-        assert_eq!(requests.request(2, 0, now), Err(Refusal::Unknown));
+        assert_eq!(requests.request(0, 0, now), Err(Refusal::Unknown));
+        assert_eq!(requests.request(4, 0, now), Err(Refusal::Unknown));
         assert_eq!(requests.request(SAVE, 0, now), Ok(1));
         assert_eq!(requests.latest.expect("queued").request.arg, 0);
         assert_eq!(
@@ -268,6 +282,42 @@ mod tests {
             Err(Refusal::Busy),
             "one at a time"
         );
+    }
+
+    #[test]
+    fn the_three_codes_are_transported_and_an_unknown_one_is_not() {
+        let now = Instant::now();
+        let mut requests = Requests::new();
+        game_takes(&mut requests, now);
+        assert_eq!((SAVE, HEAL, PC), (1, 2, 3));
+        for (kind, arg) in [(SAVE, 0), (HEAL, 0), (PC, 0)] {
+            let id = requests.request(kind, arg, now).expect("queued");
+            let taken = requests.take(now).expect("the game takes it");
+            assert_eq!((taken.id, taken.request, taken.arg), (id, kind, arg));
+            assert!(requests.answer(id, OK, now));
+            assert_eq!(requests.result(id, now), Status::Answered(OK));
+        }
+        for unknown in [0, 4, u32::MAX] {
+            assert_eq!(
+                requests.request(unknown, 0, now),
+                Err(Refusal::Unknown),
+                "code {unknown} is not in this protocol"
+            );
+        }
+    }
+
+    #[test]
+    fn the_argument_is_reserved_but_carried_verbatim() {
+        let now = Instant::now();
+        let mut requests = Requests::new();
+        game_takes(&mut requests, now);
+        // The core does not interpret the argument; today's kinds all pass 0.
+        let id = requests.request(HEAL, 0, now).expect("queued");
+        assert_eq!(requests.take(now).expect("taken").arg, 0);
+        assert!(requests.answer(id, OK, now));
+        let id = requests.request(PC, 7, now).expect("queued");
+        assert_eq!(requests.take(now).expect("taken").arg, 7);
+        assert!(requests.answer(id, OK, now));
     }
 
     #[test]

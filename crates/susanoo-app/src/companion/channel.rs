@@ -43,12 +43,12 @@
 //!
 //! # Requests, the other direction
 //!
-//! One thing the host may ask the game to *do*: save itself through its own
-//! routine (`request.rs`). It is typed and numbered like a pick, it carries the
-//! game's own answer code back, and only one may be queued or taken at a time.
-//! The rule this file keeps for it is the same as for a pick: the channel only
-//! carries the request and the number, never a line of Ruby and never any game
-//! logic.
+//! One thing the host may ask the game to *do*: save itself, heal the party or
+//! open its PC, through the game's own routine (`request.rs`). It is typed and
+//! numbered like a pick, it carries the game's own answer code back, and only one
+//! may be queued or taken at a time. The rule this file keeps for it is the same
+//! as for a pick: the channel only carries the request and the number, never a
+//! line of Ruby and never any game logic.
 //!
 //! This module is plain Rust: no magnus, no Ruby. The Ruby glue is
 //! `channel_ruby.rs`, the host's C-ABI is `abi.rs`; both reach the same
