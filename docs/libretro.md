@@ -189,8 +189,10 @@ uint32_t susanoo_libretro_api_version(void);              /* 1 */
 or, for a host that cannot resolve extra symbols, with the environment variable
 `SUSANOO_LIBRETRO_PRELOAD=<ruby_path>` (the C setter wins when both are set).
 
-The file is read once, at load: it must be a regular, UTF-8 file of at most
-1 MiB. A missing or unreadable file is a **warning**, never a failed load.
+The path should be absolute: the core reads the file at `retro_load_game`,
+before the engine changes the process's working directory. It must be a regular,
+UTF-8 file of at most 1 MiB. A missing or unreadable file is a **warning**,
+never a failed load.
 
 The hook, exactly: `retro_load_game` → `preload::source()` → and, once the
 feature below is on, `susanoo::companion::enable_pokedaisy_preload(source)`

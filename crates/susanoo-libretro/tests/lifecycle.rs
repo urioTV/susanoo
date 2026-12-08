@@ -21,7 +21,7 @@
 //! by hand with the host's Vulkan/GL loader:
 //!
 //! ```text
-//! LD_LIBRARY_PATH=/run/opengl-driver/lib cargo nextest run -p susanoo-libretro --run-ignored
+//! LD_LIBRARY_PATH=/run/opengl-driver/lib cargo nextest run -p susanoo-libretro --run-ignored all
 //! ```
 
 use std::ffi::{CString, c_char, c_void};
