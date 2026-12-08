@@ -429,7 +429,24 @@ pub(crate) fn native_detached(generation: u64) {
 
 /// The largest texture the device takes, even before the first frame.
 pub fn max_texture() -> i32 {
-    state().texture_limit(&PROBED)
+    let mut state = state();
+    // A frontend that takes frames from the frame sink (the libretro core) has
+    // no start-up probe: its device would only open at the first frame, after
+    // the game's scripts read `Bitmap.max_size` while loading and kept the
+    // 1024 px guess (Infinite Fusion's tileset wrapper refuses its maps then).
+    // Open the offscreen device now: it is the one the first frame opens.
+    if matches!(*state, State::Idle) && crate::frame_sink::installed() && !probed_waiting() {
+        let _ = shadow(&mut state);
+    }
+    state.texture_limit(&PROBED)
+}
+
+/// Whether the start-up probe left a device for the first frame.
+fn probed_waiting() -> bool {
+    PROBED
+        .lock()
+        .map(|probed| probed.is_some())
+        .unwrap_or(false)
 }
 
 /// What a scene object asked the renderer to do to its textures (a
