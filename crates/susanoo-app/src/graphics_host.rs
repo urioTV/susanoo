@@ -168,6 +168,18 @@ pub fn screen_size() -> [i32; 2] {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .sc_res_lores
 }
+
+/// Turns the frame clock's own pacing off (or back on, with `false`): a host
+/// that paces the frames itself — the libretro core, whose frontend calls one
+/// `retro_run` per frame — must not have the engine sleep on top of it. The
+/// frame count, the delay's accounting and the game clock are unaffected; only
+/// the sleep and the frame skipping it drives are.
+pub fn set_frame_limit(disabled: bool) {
+    let mut graphics = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    graphics.limiter.disabled = disabled;
+}
 thread_local! {
     static ERROR: std::cell::RefCell<CString> =
         std::cell::RefCell::new(CString::new("Graphics operation failed").unwrap());

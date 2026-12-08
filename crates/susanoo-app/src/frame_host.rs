@@ -315,6 +315,9 @@ pub(crate) fn present(vsync: i32, speed: f64) -> Result<(), String> {
     crate::startup_progress::set(crate::startup_progress::Stage::Running);
 
     graphics_host::run(graphics::FRAME_DONE, 0, 0, 0, 0, 0, [0.0; 8])?;
+    // A host with no surface (the libretro core) takes the finished picture
+    // here and decides when this thread goes on: one `retro_run`, one frame.
+    crate::frame_sink::publish();
     Ok(())
 }
 
@@ -335,6 +338,9 @@ pub(crate) fn present_only() -> Result<(), String> {
         note_presented(Presented::Refresh);
     }
     graphics_host::run(graphics::DELAY, 0, 0, 0, 0, 0, [0.0; 8])?;
+    // The same for a repaint: a message box's frame is still a picture the
+    // pulling host shows (and before the first frame there is none to take).
+    crate::frame_sink::publish();
     Ok(())
 }
 

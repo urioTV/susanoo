@@ -1,0 +1,35 @@
+[package]
+name = "susanoo-libretro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Susanoo as a libretro core: RPG Maker XP/VX/VX Ace behind a frontend's retro_* calls"
+
+[lib]
+# libsusanoo_libretro.so: the frontend (PokeDaisy) loads it and drives it with
+# libretro API version 1. The rlib is for the tests, which call the same
+# exported functions directly.
+name = "susanoo_libretro"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The typed PokeDaisy companion channel (`companion::enable_pokedaisy_preload`
+# in susanoo-app, the `agent/susanoo-companion` branch). Off until that is
+# merged: with it on, a preload the host names is handed to the engine's
+# companion channel instead of the launcher's script.
+pokedaisy-companion = []
+
+[dependencies]
+susanoo-app.workspace = true
+susanoo-core.workspace = true
+susanoo-input = { path = "../susanoo-input" }
+# The engine's host configuration the core writes into the save directory.
+serde_json.workspace = true
+
+[dev-dependencies]
+# The test game's Scripts.rxdata: a Marshal pack of zlib sections, as RPG Maker
+# writes it (the same zlib backend the engine's runner inflates with).
+flate2 = "1"

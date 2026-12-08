@@ -39,6 +39,8 @@ pub mod files;
 pub mod font_host;
 pub mod fonts;
 pub mod frame_host;
+// The host that pulls the engine's frames itself (the libretro core).
+pub mod frame_sink;
 pub mod fs_host;
 pub mod graphics_engine;
 pub mod graphics_host;

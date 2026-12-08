@@ -681,6 +681,20 @@ pub(crate) fn request_termination(state: *mut c_void) {
     unsafe { (HOST_EVENT.request)(state, request::QUIT, 0, 0, std::ptr::null()) };
 }
 
+/// Asks the run to reset (F12's path), for a host with no keyboard: the RGSS
+/// thread resets the game at its next frame boundary. A no-op before a run.
+pub fn request_reset() {
+    let Some((sync, _event)) = crate::engine::current_run() else {
+        return;
+    };
+    // SAFETY: the handle is the run's, and the two flags are the run's own
+    // (written exactly as the F12 key path writes them).
+    unsafe {
+        (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::RESET, 1);
+        (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::RESET_FINISH, 0);
+    }
+}
+
 /* ---- the loop ----------------------------------------------------------- */
 
 fn run(state: &EventLoop, engine: &EngineData) {

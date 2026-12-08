@@ -1629,6 +1629,17 @@ name = "susanoo-input"
 version = "0.1.1"
 
 [[package]]
+name = "susanoo-libretro"
+version = "0.1.1"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "susanoo-app",
+ "susanoo-core",
+ "susanoo-input",
+]
+
+[[package]]
 name = "susanoo-movie"
 version = "0.1.1"
 dependencies = [

@@ -13,7 +13,7 @@
 //! setup; Settings → Audio names another file and wins over it.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -165,6 +165,14 @@ static MOVIE: Mutex<Option<(Feed, usize)>> = Mutex::new(None);
 
 /// The output stream. Kept alive for the whole process.
 static OUTPUT: Mutex<Option<cpal::Stream>> = Mutex::new(None);
+
+/// Whether the host pulls the mix itself (`enable_pull`): the libretro core
+/// does, so no sound card is opened and its `retro_run` renders the frames.
+static PULLING: AtomicBool = AtomicBool::new(false);
+
+/// The rate the pull-mode mixer is built at; the host reports it as the
+/// core's sample rate.
+static PULL_RATE: AtomicU32 = AtomicU32::new(48000);
 
 /// Set once the mix first carries sound (logged once, as a health check).
 static AUDIBLE: AtomicBool = AtomicBool::new(false);
@@ -426,6 +434,32 @@ fn hint(ext: &str) -> Option<&str> {
     (!ext.is_empty()).then_some(ext)
 }
 
+/// The host pulls the stereo mix itself instead of a sound card rendering it:
+/// `configure` opens no output device and the mixer is built at `rate`, which
+/// [`pull_stereo`] renders on demand. The libretro core (`susanoo-libretro`)
+/// is the one host that does this, and calls it before the engine starts.
+pub fn enable_pull(rate: u32) {
+    PULL_RATE.store(rate.max(8000), Ordering::Relaxed);
+    PULLING.store(true, Ordering::Relaxed);
+}
+
+/// Whether the mix is pulled by the host rather than a sound card.
+pub fn pulling() -> bool {
+    PULLING.load(Ordering::Relaxed)
+}
+
+/// Renders the stereo mix into `out` (interleaved L/R, `out.len() / 2`
+/// frames for the pull-mode host). A paused game gets silence and a mixer that
+/// does not advance, exactly as the device callback gets it, and a missing
+/// mixer gets silence too.
+pub fn pull_stereo(out: &mut [f32]) {
+    if !pulling() {
+        out.fill(0.0);
+        return;
+    }
+    fill(&MIXER, out);
+}
+
 /// `configure` for the run the host starts (`shared_host::start`): the same
 /// entry the table carries.
 pub(crate) fn configure_run(bgm_tracks: i32, se_voices: i32) {
@@ -438,12 +472,18 @@ unsafe extern "C" fn configure(_user: *mut c_void, bgm_tracks: c_int, se_voices:
     let tracks = usize::try_from(bgm_tracks).unwrap_or(1).max(1);
     BGM_TRACKS.store(tracks, Ordering::Relaxed);
     guarded("configure", (), || {
-        let rate = match open_device() {
-            Ok(rate) => rate,
-            Err(err) => {
-                // The game still runs, silently.
-                log(&format!("audio: {err}"));
-                return;
+        // A host that pulls the mix (`enable_pull`) needs no device: the
+        // libretro core drains it once per frame itself.
+        let rate = if pulling() {
+            PULL_RATE.load(Ordering::Relaxed)
+        } else {
+            match open_device() {
+                Ok(rate) => rate,
+                Err(err) => {
+                    // The game still runs, silently.
+                    log(&format!("audio: {err}"));
+                    return;
+                }
             }
         };
         let config = MixerConfig {

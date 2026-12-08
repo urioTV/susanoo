@@ -462,6 +462,27 @@ pub fn present() -> bool {
     false
 }
 
+/// The picture the engine just composed, as RGBA rows top first, into `out`
+/// (which it replaces), with its size.
+///
+/// This is what a host that pulls the frames itself reads (`frame_sink.rs`,
+/// the libretro core): the picture the window would have been shown, read back
+/// from the game screen's own target. `None` before the first frame or when
+/// the renderer has no device.
+pub fn capture_screen_rgba(out: &mut Vec<u8>) -> Option<(u32, u32)> {
+    let mut state = state();
+    let State::Open(shadow) = &mut *state else {
+        return None;
+    };
+    let target = shadow.target.as_ref()?;
+    let pixels = target.read_rgba(&shadow.gpu);
+    if pixels.is_empty() {
+        return None;
+    }
+    *out = pixels;
+    Some((target.width, target.height))
+}
+
 /// What a swapchain belongs to: the native `SurfaceView` surface and its
 /// generation. A different key means the old swapchain presents into a target
 /// that is gone and a new one must be made.
