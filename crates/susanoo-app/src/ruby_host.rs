@@ -266,6 +266,12 @@ unsafe fn run_vm_inner(config: *const VmConfig) -> Result<(), String> {
         if let Err(error) = crate::companion::install(ruby) {
             crate::host::log(&format!("companion: not installed: {error}"));
         }
+        // The libretro core's save states: the game serves a capture or a restore
+        // from its own frame boundary when a host asked for it (`quicksave.rs`).
+        // The Android application never enables it, so it adds nothing there.
+        if let Err(error) = crate::quicksave::install(ruby) {
+            crate::host::log(&format!("quicksave: not installed: {error}"));
+        }
         if let Some(scripts) = &call.scripts {
             susanoo_ruby::runner::run(ruby, scripts, &terminated_by(call.terminate))
                 .map_err(|error| format!("the script runner: {error}"))?;
