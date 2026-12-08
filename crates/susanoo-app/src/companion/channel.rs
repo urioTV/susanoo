@@ -41,12 +41,24 @@
 //! - **Typed.** A pick is `action`, `fight`, `switch` or `back` with an index,
 //!   never a line of Ruby.
 //!
+//! # Requests, the other direction
+//!
+//! One thing the host may ask the game to *do*: save itself through its own
+//! routine (`request.rs`). It is typed and numbered like a pick, it carries the
+//! game's own answer code back, and only one may be queued or taken at a time.
+//! The rule this file keeps for it is the same as for a pick: the channel only
+//! carries the request and the number, never a line of Ruby and never any game
+//! logic.
+//!
 //! This module is plain Rust: no magnus, no Ruby. The Ruby glue is
 //! `channel_ruby.rs`, the host's C-ABI is `abi.rs`; both reach the same
 //! [`Channel`] behind one mutex that is never held while Ruby runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use super::request::Refusal as RequestRefusal;
+use super::request::{Pending as PendingRequest, Requests, Status};
 
 /// The protocol version of this channel. The preload checks it before using the
 /// channel; a different number means the preload falls back to its old path.
@@ -248,6 +260,9 @@ pub struct Channel {
     /// The newest frame the game reported (a publish or a take).
     game_frame: u64,
     pending: Option<Pending>,
+    /// The host's requests to the game (`request.rs`): at most one, and the id
+    /// its answer must name.
+    requests: Requests,
 }
 
 impl Default for Channel {
@@ -269,6 +284,7 @@ impl Channel {
             snapshot: None,
             game_frame: 0,
             pending: None,
+            requests: Requests::new(),
         }
     }
 
@@ -388,14 +404,42 @@ impl Channel {
             .then_some(pending.action)
     }
 
-    /// Forgets the snapshot and any pick: a new run must inherit neither. The
-    /// sequence and the token keep counting, so an old token is never valid again.
+    /// Forgets the snapshot, any pick and any request: a new run must inherit
+    /// none of them. The sequence, the token and the request ids keep counting,
+    /// so an old token or id is never valid again.
     pub fn clear(&mut self) {
         self.snapshot = None;
         self.pending = None;
         self.current = None;
         self.counts = Counts::default();
         self.game_frame = 0;
+        self.requests.clear();
+    }
+
+    /// Queues one request for the game (`request.rs`): the host asks the game to
+    /// do something through its own routine, and the answer names the returned
+    /// id. Refused while another is queued or taken, before the preload took one
+    /// at all, and for a code this protocol does not have.
+    pub fn request(&mut self, request: u32, arg: i32, now: Instant) -> Result<u64, RequestRefusal> {
+        self.requests.request(request, arg, now)
+    }
+
+    /// How the latest request stands: queued or taken (pending), answered with a
+    /// code, or unknown because a newer one replaced it (or a new run began).
+    pub fn request_result(&mut self, id: u64, now: Instant) -> Status {
+        self.requests.result(id, now)
+    }
+
+    /// The game takes the queued request, once. Every call also registers the
+    /// game as having a request taker in this run.
+    pub fn take_request(&mut self, now: Instant) -> Option<PendingRequest> {
+        self.requests.take(now)
+    }
+
+    /// The game's answer for `id`: `false` for a stale id, one already answered
+    /// or expired, and for a code only the core may give.
+    pub fn answer_request(&mut self, id: u64, code: i32, now: Instant) -> bool {
+        self.requests.answer(id, code, now)
     }
 
     /// Records the game's observation: a change of it is a new incarnation, and a

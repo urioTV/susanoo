@@ -17,6 +17,13 @@
  * Memory: the caller owns every buffer. Susanoo keeps at most one snapshot (at most
  * SUSANOO_COMPANION_MAX_SNAPSHOT_BYTES of JSON) and one pending pick.
  *
+ * Requests are the other direction: susanoo_companion_request queues one thing the
+ * host asks the game to do (today: save itself), and susanoo_companion_request_result
+ * reports the game's own answer code for it. One request at a time; every accepted one
+ * has a fresh id; a request the game does not take within ten seconds (wall clock) is
+ * answered SUSANOO_COMPANION_ANSWER_EXPIRED by the core. Susanoo never runs the save:
+ * the game's preload does, in Ruby, on the game thread.
+ *
  * Copyright (C) the Susanoo authors. GPL-3.0-or-later.
  */
 #ifndef SUSANOO_COMPANION_H
@@ -75,6 +82,31 @@ extern "C" {
 #define SUSANOO_COMPANION_NO_BATTLER (-1)
 
 /*
+ * Requests: the one thing the host asks the game to do. The game's own routine runs it
+ * inside the preload (on the game thread); Susanoo only carries the request and the
+ * number the game answered with. The meaning of a request is the host's business, not
+ * this library's.
+ */
+#define SUSANOO_COMPANION_REQUEST_SAVE 1u /* the game saves through its own routine; arg is reserved, pass 0 */
+
+/* susanoo_companion_request results: 0 queued (*out_id is written), or these. */
+#define SUSANOO_COMPANION_REQUEST_ACCEPTED 0  /* queued: *out_id names it */
+#define SUSANOO_COMPANION_REQUEST_BUSY (-40)  /* one is queued or taken and unanswered */
+#define SUSANOO_COMPANION_REQUEST_NO_GAME (-42) /* the game never took a request this run */
+
+/* susanoo_companion_request_result results. */
+#define SUSANOO_COMPANION_REQUEST_ANSWERED 0   /* answered: *out_code is the game's code */
+#define SUSANOO_COMPANION_REQUEST_PENDING 1    /* queued, or taken and not yet answered */
+#define SUSANOO_COMPANION_REQUEST_UNKNOWN (-41) /* not the latest request */
+
+/* The answer code (susanoo_companion_request_result's *out_code), once answered. */
+#define SUSANOO_COMPANION_ANSWER_OK 0          /* the game saved */
+#define SUSANOO_COMPANION_ANSWER_NOT_NOW (-1)  /* not on the field / busy: may retry */
+#define SUSANOO_COMPANION_ANSWER_UNSUPPORTED (-2) /* the game has no such routine */
+#define SUSANOO_COMPANION_ANSWER_FAILED (-3)      /* the routine raised or returned false */
+#define SUSANOO_COMPANION_ANSWER_EXPIRED (-4)     /* the core's own: not taken in time */
+
+/*
  * The newest snapshot and its context, written together by susanoo_companion_read.
  * The context is the menu incarnation the game was in when it published the JSON.
  */
@@ -116,6 +148,28 @@ int32_t susanoo_companion_read(uint64_t after_seq, uint8_t *buf, size_t cap,
  * replaces one still pending. Returns SUSANOO_COMPANION_SUBMIT_ACCEPTED or a code above.
  */
 int32_t susanoo_companion_submit(const SusanooCompanionPick *pick);
+
+/*
+ * Queues one request for the game and writes its non-zero id to *out_id. The game's
+ * preload takes it on its own thread (SusanooCompanionChannel.take_request) and answers
+ * it with its own code (answer_request); read that with susanoo_companion_request_result.
+ * Returns SUSANOO_COMPANION_REQUEST_ACCEPTED, SUSANOO_COMPANION_BAD_ARGUMENT (NULL
+ * out_id), SUSANOO_COMPANION_BAD_CODE (a request this protocol lacks),
+ * SUSANOO_COMPANION_REQUEST_BUSY, SUSANOO_COMPANION_REQUEST_NO_GAME or
+ * SUSANOO_COMPANION_PANIC. A request not taken within ten seconds (wall clock, so a
+ * frozen game expires too) is answered SUSANOO_COMPANION_ANSWER_EXPIRED by the core.
+ */
+int32_t susanoo_companion_request(uint32_t request, int32_t arg, uint64_t *out_id);
+
+/*
+ * How the request id stands. Returns SUSANOO_COMPANION_REQUEST_PENDING while the game
+ * has not answered (queued, or taken and running); SUSANOO_COMPANION_REQUEST_ANSWERED
+ * with *out_code written (SUSANOO_COMPANION_ANSWER_*, the game's own or the core's
+ * EXPIRED); SUSANOO_COMPANION_REQUEST_UNKNOWN for an id that is not the latest (a newer
+ * request replaced it, or a new run began); SUSANOO_COMPANION_BAD_ARGUMENT (NULL
+ * out_code); or SUSANOO_COMPANION_PANIC. *out_code is written only on ANSWERED.
+ */
+int32_t susanoo_companion_request_result(uint64_t id, int32_t *out_code);
 
 #ifdef __cplusplus
 }

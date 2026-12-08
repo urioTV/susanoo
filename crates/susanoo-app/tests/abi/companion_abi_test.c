@@ -50,6 +50,20 @@ int main(void) {
   CHECK(SUSANOO_COMPANION_NO_BATTLER == -1);
   CHECK(SUSANOO_COMPANION_MENU_BAG == 4u);
 
+  /* The request side: one kind, one code per outcome, and the answer codes. */
+  CHECK(SUSANOO_COMPANION_REQUEST_SAVE == 1u);
+  CHECK(SUSANOO_COMPANION_REQUEST_ACCEPTED == 0);
+  CHECK(SUSANOO_COMPANION_REQUEST_PENDING == 1);
+  CHECK(SUSANOO_COMPANION_REQUEST_BUSY == -40);
+  CHECK(SUSANOO_COMPANION_REQUEST_UNKNOWN == -41);
+  CHECK(SUSANOO_COMPANION_REQUEST_NO_GAME == -42);
+  CHECK(SUSANOO_COMPANION_REQUEST_ANSWERED == 0);
+  CHECK(SUSANOO_COMPANION_ANSWER_OK == 0);
+  CHECK(SUSANOO_COMPANION_ANSWER_NOT_NOW == -1);
+  CHECK(SUSANOO_COMPANION_ANSWER_UNSUPPORTED == -2);
+  CHECK(SUSANOO_COMPANION_ANSWER_FAILED == -3);
+  CHECK(SUSANOO_COMPANION_ANSWER_EXPIRED == -4);
+
   /* Nothing published yet: read says so and writes nothing. */
   uint8_t buf[1024];
   SusanooCompanionSnapshot header;
@@ -78,6 +92,22 @@ int main(void) {
   /* Size query on an empty channel. */
   SusanooCompanionSnapshot size_only = {0};
   CHECK(susanoo_companion_read(0, NULL, 0, &size_only) == SUSANOO_COMPANION_READ_NONE);
+
+  /* Requests: a null id is refused, an unknown kind is refused before a write,
+   * and with no taker (and so no game) nothing is queued. The whole round trip
+   * (queue, take, answer) is in companion_request_abi.rs: it needs the game side. */
+  uint64_t id = 1234;
+  CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_SAVE, 0, NULL) ==
+        SUSANOO_COMPANION_BAD_ARGUMENT);
+  CHECK(susanoo_companion_request(2, 0, &id) == SUSANOO_COMPANION_BAD_CODE);
+  CHECK(id == 1234);
+  CHECK(susanoo_companion_request(SUSANOO_COMPANION_REQUEST_SAVE, 0, &id) ==
+        SUSANOO_COMPANION_REQUEST_NO_GAME);
+  CHECK(susanoo_companion_request_result(1234, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
+  int32_t answer = 99;
+  CHECK(susanoo_companion_request_result(1234, &answer) ==
+        SUSANOO_COMPANION_REQUEST_UNKNOWN);
+  CHECK(answer == 99);
 
   if (failures) {
     fprintf(stderr, "%d check(s) failed\n", failures);

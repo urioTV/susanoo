@@ -242,10 +242,10 @@ launcher's companion script (`crates/susanoo-app/src/companion.rs`).
 That bridge is the Cargo feature `pokedaisy-companion`, on by default. It is
 the seam to the companion branch (`agent/susanoo-companion`): the feature is
 what calls `enable_pokedaisy_preload`, and `keep_companion_abi` references the
-channel's three C functions so the linker keeps them exported from this
+channel's five C functions so the linker keeps them exported from this
 `cdylib` (see below).
 
-**The companion read/submit ABI is exported from the same library** the
+**The companion read/submit/request ABI is exported from the same library** the
 frontend loads as the core — verified with `llvm-nm -D --defined-only` on the
 final `libsusanoo_libretro.so` (release and Android):
 
@@ -253,7 +253,14 @@ final `libsusanoo_libretro.so` (release and Android):
 susanoo_companion_protocol()
 susanoo_companion_read(after_seq, buf, cap, out)
 susanoo_companion_submit(pick)
+susanoo_companion_request(request, arg, out_id)          /* the game saves itself */
+susanoo_companion_request_result(id, out_code)           /* the game's own code */
 ```
+
+The last two are how a frontend asks the game to save through the game's own
+routine instead of save-stating the core (there is no `retro_serialize`), and how
+it reads back the number the game answered with; `docs/companion-channel.md`,
+*Requests*, has the codes and the preload side.
 
 Their C header is `crates/susanoo-app/include/susanoo_companion.h`; the protocol
 and the pick/refusal codes are documented in `docs/companion-channel.md`. The
