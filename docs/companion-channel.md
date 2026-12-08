@@ -490,19 +490,31 @@ A PokeDaisy APK built at `5ef81675`, with the Susanoo core from this tree's libr
 build, ran the `tests/pokedaisy` fixture game on `emulator-5554`. The app's UI
 reached the core and the preload over the channel: FLY (Moss, destination 2,4,8),
 FLASH (the dark flag true -> false), BIKE (mounted) and ROD (SUPERROD, on water);
-an earlier run's HEAL healed Pip to 52/52. REPEL is **not** claimed: the host's
-callback fix for it was still in flight when this was written. Nothing was run on a
-physical phone; logcat from the emulator is the evidence.
+an earlier run's HEAL healed Pip to 52/52. The next APK (`93f28041f`) added REPEL
+(the fixture's 100-step repel, the bag's count 1 -> 0, so the item was used through
+the game's own `pbRepel`) and BIKE's GET OFF while riding. REPEL's argument is the
+kind the shared menu picked (0 = the best in the bag, 1 / 2 / 3 the requested kind;
+PokeDaisy maps its item ids onto them).
+
+A real Essentials game was run too: Infinite Fusion, on the same emulator. SAVE NOW
+saved through the game's own routine (its field save persisted, the file written in
+the app's save folder), was refused while a message was up, and a restored save was
+picked up by the game's own Continue; HEAL answered OK on the free field (the party
+was already full, so no HP change was seen); PC opened the game's built-in screen;
+the field HUD stayed hidden while a message was up. The fixture and the variants
+distinguish (the fixture's own markers name which routine ran).
+
+Nothing was run on a physical phone; logcat from the emulator is the evidence.
 
 **Libretro and desktop:** their VMs do not define `SusanooCompanionChannel` unless
 they opt in, so the mailbox stays their transport until a build opts in.
 
 ## Gaps and open issues
 
-- **Not run in a real Essentials game.** The Ruby side is checked against stubs of
-  the variants' objects; the Rust side in a real VM and against the committed
-  fixtures. The fixture game ran on the emulator (*Device evidence*), but no
-  Essentials game has.
+- **One real Essentials game was run** (Infinite Fusion: SAVE NOW, HEAL, PC, the
+  field HUD, the battle panel — *Device evidence*); the other variants (Reborn,
+  Rejuvenation, the v16 / v17 engines) are still stubs of their objects only, so a
+  real-game check per variant remains.
 - **Requests, game side: the fixture answers them.** `tests/pokedaisy` is the
   fixture that answers a SAVE: it has Essentials v20+'s `Game.save` (writing its own
   save under `System.data_directory`), and `tests/pokedaisy/verify.sh` drives the
@@ -524,9 +536,9 @@ they opt in, so the mailbox stays their transport until a build opts in.
 - **The publish dedupe.** `publish` skips a snapshot equal to the last one. Snapshots
   carry `frame`, so consecutive snapshots never match and every 15-frame publish goes
   out; a menu entry is therefore visible to the host within at most 15 frames.
-- **Symbols.** This change exports only the five host functions from the cdylib
-  (`libsusanoo`) and from `libsusanoo_libretro`, checked with `nm -D` on the
-  desktop build. Not checked in the Android `.so`.
+- **Symbols.** The change exports only the five host functions, from the cdylib
+  (`libsusanoo`) and from `libsusanoo_libretro`: checked with `nm -D` on the desktop
+  build and in both Android libraries (arm64-v8a and x86_64).
 - **Counts.** A fight or switch pick needs the move count or party size in the
   snapshot of its token; without them it is refused (`-26`), never guessed.
 - **Battle identity.** `battle&.object_id` is stable for one battle in one VM. A
@@ -536,11 +548,11 @@ they opt in, so the mailbox stays their transport until a build opts in.
   unknown, expiry, answer, new run, a code at each end of the range, `0` and
   `MAX + 1` refused, FLY's destination and WILD's flag crossing both ways) and the
   C header compiles against the library. On the emulator the fixture game answered
-  HEAL, FLY, FLASH, BIKE and ROD (see *Device evidence*); REPEL's host callback was
-  still being fixed, and no other Essentials game has answered a request. The
-  fixture in `tests/pokedaisy` answers them all on the host, through stubs of the
-  routines the preload calls; the app's tiles and notices are still only read from
-  the code.
+  the field codes (HEAL, FLY, FLASH, REPEL, BIKE, ROD; earlier builds' runs also
+  covered SAVE, PC, the HUD and the battle panel there), and Infinite Fusion answered
+  SAVE NOW, HEAL and PC through its own routines (see *Device evidence*). The fixture
+  in `tests/pokedaisy` answers them all on the host, through stubs of the routines
+  the preload calls.
 - **`-42` before the game's first frame.** The "a taker exists" flag is set by the
   preload's first `take_request` of the run, which is a frame hook. A host that
   requests a save before the game has run one frame is told `-42`; ask once the
