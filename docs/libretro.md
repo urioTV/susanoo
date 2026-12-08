@@ -67,12 +67,11 @@ The core asks the frontend for:
 | `SET_GEOMETRY` | when the game changes its screen size (`Graphics.resize_screen`) |
 | `SHUTDOWN` | once, when the game ends |
 
-Hardware rendering (`SET_HW_RENDER`) is never requested,
-`retro_get_memory_data`/`retro_get_memory_size` answer null/0, and
+Hardware rendering (`SET_HW_RENDER`) is never requested, save states are size
+zero (`retro_serialize_size`), `retro_serialize`/`retro_unserialize` answer
+false, `retro_get_memory_data`/`retro_get_memory_size` answer null/0, and
 `retro_cheat_set`/`retro_cheat_reset` do nothing. `retro_reset` resets the game
-(F12's own path). Save states are real: `retro_serialize_size` answers the
-container's capacity while a game runs, and `retro_serialize`/`retro_unserialize`
-take and restore the game's Ruby-level state (see "Save states" below).
+(F12's own path).
 
 ## One frame per `retro_run`
 
@@ -126,151 +125,8 @@ The frontend's save directory owns everything the game writes:
   file system mount is what makes the assets load. Games that use
   `System.data_directory` (all the Essentials-based ones) are covered.
 
-The game's own saves are the game's saves. A **save state** is a different
-thing — the running game's Ruby-level state, taken between frames — and it has
-its own section below.
-
-## Save states
-
-A state is the **game's Ruby-level state**, not the engine's process memory: the
-running game's `$game_*` globals and the known Essentials ones (`$PokemonGlobal`,
-`$PokemonBag`, `$PokemonStorage`, `$PokemonSystem`, `$PokemonMap`,
-`$PokemonTemp`, `$player`/`$Trainer`, `$bag`, `$stats`), Marshal'd as one payload
-(the objects the globals share stay shared) and put back into the same VM. That
-is the level the games' own save systems use — Essentials v19 and newer Marshal
-the same globals — so a state reads back the way the game's own save does. The
-engine's picture, mixer and GPU resources are not part of it: they are rebuilt
-from those globals at the next frame.
-
-| Piece | Where |
-|---|---|
-| The container: magic, format, game fingerprint, payload length, 64-byte header | `crates/susanoo-libretro/src/state.rs` |
-| The state's Ruby: what is captured, when it is safe, the scene rebuild | `crates/susanoo-app/src/quicksave.rb` |
-| The transport between the frontend's thread and the game's | `crates/susanoo-app/src/quicksave.rs` |
-| Tests | `state.rs`'s unit tests; `tests/states.rs` (a real game, `#[ignore]`); `crates/susanoo-app/tests/quicksave_vm.rs` (a real VM) |
-
-### The calls
-
-- **`retro_serialize_size`** answers **16 MiB** (`state::CAPACITY`) once a game
-  is loaded, 0 before it. It is one number for the whole session, as libretro
-  requires: a state is written into that buffer with its header and the rest is
-  zeroed, and a state larger than 16 MiB − 64 bytes is refused, never truncated.
-  A frontend may write the whole buffer to a file — PokeDaisy does
-  (`pk_susanoo.c`'s `susanoo_state_save`) — and an old or foreign state is
-  refused by its header, not by the file's size.
-- **`retro_serialize(data, size)`** takes a state and answers `true`, or `false`
-  with the reason logged. Call it **on the thread that calls `retro_run`** (the
-  frontend's GL thread), between two frames: another thread is refused with an
-  error. It costs one game frame of latency, not a frame: the frame the engine
-  was waiting on is taken into the core and the next `retro_run` shows it, so
-  nothing is dropped and the engine keeps its one-frame-per-`retro_run` pacing.
-- **`retro_unserialize(data, size)`** puts one back and answers `true` or
-  `false`. The container is validated (`SUSQSTAT`, format 1, this game's
-  fingerprint, a whole payload) **before** the game is touched.
-
-The state is taken and applied by the game's own thread at its next
-`Graphics.update`, never by the calling thread: Ruby may raise at any point, and
-a Ruby exception is a `longjmp` that must not cross a Rust frame
-(`docs/rust-engine.md`, rules 1 and 2). The call waits up to 10 s
-(`STATE_TIMEOUT`) for that frame.
-
-### When a state is refused
-
-Both calls answer `false`, log a `WARN` line, and change nothing (for a load:
-nothing has been assigned) when:
-
-- the game is **not on the field**: a battle, a message window, a menu, a
-  running event (a cut scene, a warp) or a transition. The game's own thread
-  decides this (`quicksave.rb`'s `field_free?`, from what the stock engines
-  have) and it is checked at the frame the state is applied in;
-- the game has no RGSS state at all (`$game_map`, `$game_player`, `$game_party`
-  or `$game_system` is not set): there is nothing to resume;
-- the capture fails (Marshal raised), or a state cannot be read back
-  (Marshal.load raised, another payload version, a required global missing);
-- the container does not match: another game's fingerprint, another format,
-  unknown flags, a truncated or oversized state;
-- the game does not reach a frame boundary in 10 s: a script stuck in Ruby, or
-  one that never calls `Graphics.update`, is refused rather than hung on;
-- the caller's buffer is too small for the state, or the call comes from
-  another thread than the one that runs the game.
-
-Libretro's serializer is a `bool`, so the reason is the log line. The engine's
-codes (`crates/susanoo-app/src/quicksave.rs`) are:
-
-| code | meaning |
-|---:|---|
-| 10 | not on the field (a battle, a message, a menu, an event, a transition) |
-| 11 | no RGSS state to save (a required `$game_*` global is not set) |
-| 12 | the capture failed (Marshal raised) |
-| 13 | the state could not be read or applied |
-| 14 | no game, or the quick save is not installed |
-| 15 | a request is already pending (one at a time) |
-| 16 | the game did not reach a frame boundary in time |
-| 17 | the state is larger than the container allows |
-
-### The game's fingerprint
-
-The header carries a SHA-256 over the engine version, the game's canonical
-folder, `Game.ini` and every script pack the engines have (`Data/Scripts.rxdata`,
-`.rvdata`, `.rvdata2`), hashed once at load. A state of another game — another
-folder, another `Game.ini`, other scripts, another engine version — is refused
-before the game sees a byte. Two copies of one game in two folders are two
-games.
-
-### A global that cannot be marshalled
-
-A `$game_*` global holding a graphics object, a Proc or anything else Marshal
-refuses is left out of the state and named in the take's log line
-(`left out: $game_cache`). That global keeps the running game's value when a
-state is loaded, which is right for a cache and wrong for nothing else. A
-*required* global that cannot be marshalled refuses the whole take.
-
-### The scene a load rebuilds
-
-The stock engines' scenes leave as soon as `$scene` names another object, so a
-load assigns the globals and then `$scene = Scene_Map.new` at the frame
-boundary: the new `Scene_Map` builds its sprites from the restored `$game_map`,
-`$game_player` and `$game_party`, with the events where the state left them.
-`$game_map.setup` is deliberately **not** called — it would reload the map data
-and lose the event state that was just restored.
-
-### Game-side hooks (`SusanooQuickSaveGame`)
-
-A game whose scene, field policy or state needs more brings its own, from its
-app-owned preload (before the game's scripts). Every method is optional and
-replaces one default:
-
-```ruby
-# In the preload, e.g. PokeDaisy's pokedaisy_companion.rb.
-module SusanooQuickSaveGame
-  module_function
-
-  # May a state be taken (and restored) now? The default: `$scene` is a
-  # Scene_Map, no battle, no message, no menu, no transition and no running event.
-  def field_free?
-    # The preload's own "field is free" guard (the one its snapshot's "field"
-    # key carries) is the right answer here.
-    $game_temp && !$game_temp.message_window_showing
-  end
-
-  # Globals of this game that are state but do not start with `$game_`.
-  # (`$game_*` globals and the known Essentials ones are always taken.)
-  def extra_globals
-    ["$PokemonSystem"]
-  end
-
-  # How the map comes back. The default is `$scene = Scene_Map.new`.
-  def rebuild
-    $scene = Scene_Map.new
-    $game_map.need_refresh = true if $game_map.respond_to?(:need_refresh=)
-  end
-end
-```
-
-A preload that defines none of them gets the stock behaviour. **Not verified in
-a real Essentials game**: the scene rebuild is the one part every game can need
-differently, and a game that shows a black or half-built map after a load is the
-case this hook exists for.
+Save states are not implemented: PokeDaisy's host checks `retro_serialize_size`
+and never takes one. The engine's own saves are the game's saves.
 
 ## The engine's own data directory
 
@@ -413,11 +269,7 @@ duplicate exports.
 - **MIDI is silent without a SoundFont.** The Android app ships a General MIDI
   bank in its assets; the core has no asset channel, so `Audio` MIDI playback
   is silent unless the environment provides `SUSANOO_SOUNDFONT`.
-- **Save states are the game's Ruby state, not a process snapshot.** A game
-  whose globals cannot be marshalled, or that is played mostly inside a menu, is
-  refused rather than half-saved (see "Save states"). Loads are only offered on
-  the field. Neither has been run in a real Essentials game yet.
-- **No cheats, memory maps, rewind, or hardware rendering.**
+- **No save states, cheats, memory maps, rewind, or hardware rendering.**
 - **`av_info`'s `fps` is the start-up frame rate**; a game that changes it later
   is paced at the old rate by the frontend.
 - **A stuck script can end the process** (the engine's own quit rule, above).
@@ -443,14 +295,6 @@ nix develop .#rust --option builders '' -c \
 # The Android artifact (symbols, static Ruby, system-only DT_NEEDED):
 nix develop .#default --option builders '' -c ./crates/susanoo-libretro/build-android.sh
 ```
-
-`tests/states.rs` builds a game whose state is its own `$game_*` globals, takes
-a state with `retro_serialize`, lets the game move on, restores it with
-`retro_unserialize`, and checks the saved globals are back, that a state of
-another game (a flipped fingerprint), another format, a truncated one and one
-taken while a message window is up are refused, and that the game's folder is
-still untouched. It needs the same offscreen GPU adapter as `lifecycle.rs`, so
-it runs with `--run-ignored all`.
 
 `tests/lifecycle.rs` builds a tiny RGSS1 game (a `Game.ini`, a
 `Data/Scripts.rxdata` written as Marshal + zlib, a WAV tone), runs it through
