@@ -1,168 +1,225 @@
 # The PokeDaisy companion channel
 
-Status: **Susanoo side implemented and checked without a device**; not yet wired
-into a host and not run against a real PokeDaisy game. The launcher's companion
-(`companion.rb`, `SusanooHost`) is unchanged and remains the default.
+Status: **Susanoo side implemented and checked without a device**; not yet run in a
+real PokeDaisy game and not wired into a host by this repository. The launcher's
+companion (`companion.rb`, `SusanooHost`) is unchanged and stays the default.
 
 PokeDaisy's companion extractor (`linux/pc_games/pokedaisy_companion.rb` in the
-PokeDaisy repository) stays the extractor: it reads the game's party, bag,
-Town Map, wild tables and battle, and its name and icon rules. This channel
-only replaces how its output reaches the host and how the companion's picks
-reach the game. Nothing game-specific is re-implemented in Rust.
+PokeDaisy repository) stays the extractor: it reads the game's party, bag, Town
+Map, wild tables and battle, and owns their names and icons. This channel only
+replaces how the snapshot reaches the host and how the companion's picks reach the
+game. Nothing game-specific is re-implemented in Rust.
 
 ## Where it lives
 
 | File | Role |
 |---|---|
-| `crates/susanoo-app/src/companion/channel.rs` | Pure Rust state: one snapshot, one pending pick, the rules (no Ruby) |
-| `crates/susanoo-app/src/companion/channel_ruby.rs` | Magnus: the `SusanooCompanionChannel` module the preload calls on the game thread |
-| `crates/susanoo-app/src/companion/abi.rs` | C-ABI for a wrapper: host side (read, context, submit) and game side (publish, take) |
-| `crates/susanoo-app/include/susanoo_companion.h` | The header for the C-ABI |
+| `crates/susanoo-app/src/companion/channel.rs` | Pure Rust state: one snapshot, one pending pick, menu incarnations and the rules (no Ruby) |
+| `crates/susanoo-app/src/companion/channel_ruby.rs` | Magnus: `SusanooCompanionChannel`, called by the preload on the game thread |
+| `crates/susanoo-app/src/companion/abi.rs` | C-ABI for a host: protocol, atomic read, submit |
+| `crates/susanoo-app/include/susanoo_companion.h` | The C header of that ABI |
 | `crates/susanoo-app/src/companion.rs` | `enable_pokedaisy_preload`, the opt-in branch of `install`, `clear` |
-| `crates/susanoo-app/tests/companion_abi.rs` | Rust: the C-ABI against the shared channel |
-| `crates/susanoo-app/tests/companion_channel_vm.rs` | Rust: the Ruby side in a real VM (one test; one VM per process) |
+| `crates/susanoo-app/tests/companion_abi.rs` | Rust: the C-ABI (atomic read, tokened picks, async reads) |
+| `crates/susanoo-app/tests/companion_channel_vm.rs` | Rust: the Ruby glue in a real VM (one test; one VM per process) |
+| `crates/susanoo-app/tests/companion_fixtures.rs` | Rust: the snapshots the preload emits on each variant, through the channel |
 | `crates/susanoo-app/tests/companion_launcher_vm.rs` | Rust: without the opt-in, the launcher's companion installs as before |
-| `crates/susanoo-app/tests/abi/` | C: header layout, the exported symbols, the whole round trip without Ruby |
-| `tests/companion/pokedaisy/` | Ruby: the recommended PokeDaisy patch, run against stubs (both modes) |
+| `crates/susanoo-app/tests/abi/` | C: the header compiled against the cdylib (layout, constants, symbols, errors) |
+| `tests/companion/pokedaisy/` | Ruby: the recommended PokeDaisy patch, `test.rb` (stubs, both modes), `variants.rb` (generic, reborn, classic through the real hooks), `fixtures/`, `run.sh` |
+
+## Menu incarnations (why a pick can be trusted)
+
+A pick answers one **menu incarnation**: one visible entry into one battle menu,
+for one battler, in one battle. The same menu shown again (the same command menu
+next turn, the same menu re-entered, another battler's menu, a replayed round, a
+new battle or a new run) is a different incarnation, and a pick made for the old
+one must never reach the new one.
+
+- The game counts its menu entries: every `menu_enter` (the wrapper of every battle
+  menu in every variant) bumps `menu_id`.
+- Each frame the game reports its observation `(battle_id, menu_id, menu,
+  battler)`; each publish reports the same. The channel gives every distinct
+  observation a **token**: contiguous identical observations keep it, any change
+  gives a new one. Tokens are monotonic and never reused, not even across runs.
+- A snapshot carries the token it was published under. The host reads the snapshot
+  and that token **in one call**; a pick names the token. It is accepted only if the
+  token is the current one, and the battle, battler and menu it names are the
+  current ones.
+- Repeated equivalent snapshots keep the token, so a pick on a repeated snapshot of
+  the same menu is accepted (no sequence match is needed, so a pick made after a newer
+  snapshot of the same menu is accepted too). A pick is refused only when the menu
+  really changed.
+- A pick the game has not taken is dropped as soon as the game observes a different
+  incarnation, and after 180 game frames in the same one.
 
 ## The contract
 
-**Protocol 1.** Both sides check it. The Ruby side: `SusanooCompanionChannel.protocol`
-must be `1` before the preload uses the channel. The C side:
-`susanoo_companion_protocol()`.
+**Protocol 1.** The Ruby side checks `SusanooCompanionChannel.protocol == 1` before
+using the channel; the C side `susanoo_companion_protocol()`.
 
-### Game side (Ruby, game thread)
+### Game side (Ruby, game thread, a Magnus call)
 
 `SusanooCompanionChannel` is defined only when the app opted in (below), before the
-preload runs. Every method is typed; none evaluates a string.
+preload runs. Typed arguments only; nothing is evaluated.
 
 ```ruby
-SusanooCompanionChannel.protocol                          # => 1
-SusanooCompanionChannel.publish(json, 1, frame, battle_id, menu)  # => true | false
-SusanooCompanionChannel.take_action(frame, battle_id, menu)       # => {kind: :fight, index: 2} | nil
+SusanooCompanionChannel.protocol
+  # => 1
+SusanooCompanionChannel.publish(json, 1, frame, battle_id, menu, battler, menu_id)
+  # => true | false          (false = refused, never raised)
+SusanooCompanionChannel.take_action(frame, battle_id, menu, battler, menu_id)
+  # => {kind: :fight, index: 2} | nil
 ```
 
-- `json`: the snapshot, a JSON object, at most 256 KiB. Anything else is refused
-  (`false`), never raised.
-- `frame`: Integer, the game's frame counter (`Graphics.frame_count`). Non-negative.
-- `battle_id`: Integer (the battle's identity in the game, e.g. `battle.object_id`) or
-  `nil` outside battles.
-- `menu`: `"command"`, `"fight"`, `"party"`, `"bag"` or `nil` between menus.
-- `take_action` returns the panel's pick for the game's next menu, or `nil`. Taking it
-  forgets it. `kind` is one of `:action` (command menu: 0 FIGHT, 1 BAG, 2 POKéMON,
-  3 RUN), `:fight` (move index), `:switch` (party slot), `:back` (index 0).
+- `json`: the snapshot, a JSON object, at most 256 KiB; a larger string is refused
+  before it is copied.
+- `frame`: non-negative Integer, the game's frame counter (`Graphics.frame_count`).
+- `battle_id`: Integer (the battle's identity; `battle.object_id`), or nil.
+- `menu`: `"command"`, `"fight"`, `"party"`, `"bag"`, or nil between menus.
+- `battler`: the battler whose menu it is (Integer), or nil.
+- `menu_id`: the game's menu entry counter (Integer). A menu without it is observed
+  as no menu.
+- `take_action` returns the pick for the game's own request, or nil. `kind` is
+  `:action` (command menu: 0 FIGHT, 1 BAG, 2 POKéMON, 3 RUN), `:fight` (move index),
+  `:switch` (party slot), `:back` (index 0). Taking it forgets it.
 
-### Host side (C-ABI, any thread)
+### Host side (C-ABI, any thread, no Ruby)
 
-Header: `crates/susanoo-app/include/susanoo_companion.h`. Every function is panic-safe
-(a panic returns `SUSANOO_COMPANION_PANIC`), calls no Ruby, and takes the caller's
-buffers.
+Header: `crates/susanoo-app/include/susanoo_companion.h`. Three functions; each
+returns a code and never unwinds (a panic returns `-100`).
 
-- `susanoo_companion_read(after_seq, buf, cap, &len, &seq)`: copies the newest snapshot
-  if it is newer than `after_seq`. Returns `COPIED`, `UNCHANGED`, `TOO_SMALL` (with the
-  size needed, nothing copied), or `NONE`.
-- `susanoo_companion_context(&ctx)`: the newest snapshot's battle id and menu, which a
-  pick must name.
-- `susanoo_companion_submit(&pick)`: a typed pick (`kind`, `index`, `battle_id`,
-  `menu` as the panel read them). Accepted (`0`) or refused with a negative code.
+```c
+typedef struct SusanooCompanionSnapshot {  /* 48 bytes */
+  uint64_t seq; uint64_t token; int64_t battle_id; size_t len;
+  int32_t battler; uint32_t has_battle; uint32_t menu;
+} SusanooCompanionSnapshot;
 
-### Game side (C-ABI, for a binding that is not Magnus)
+typedef struct SusanooCompanionPick {      /* 32 bytes */
+  uint32_t kind; int32_t index; int32_t battler; uint32_t menu;
+  int64_t battle_id; uint64_t token;
+} SusanooCompanionPick;
 
-For a game that runs on another Ruby (the libretro core's mkxp-z): its binding calls
-these from its own `SusanooCompanionChannel` methods, on the game thread.
+uint32_t susanoo_companion_protocol(void);
+int32_t  susanoo_companion_read(uint64_t after_seq, uint8_t *buf, size_t cap,
+                                SusanooCompanionSnapshot *out);
+int32_t  susanoo_companion_submit(const SusanooCompanionPick *pick);
+```
 
-- `susanoo_companion_game_publish(json, len, protocol, &state)`
-- `susanoo_companion_game_take(&state, &pick)`: `TAKE_PICK` writes `pick`; `TAKE_NONE`
-  writes nothing. A null `pick` is refused before the take, so nothing is lost.
+- **`read`** copies the newest snapshot if it is newer than `after_seq`. The JSON
+  and the header (`seq`, `token`, battle, battler, menu, `len`) come from the same
+  stored snapshot under one lock, so they cannot be mixed. Results: `0` copied
+  (buffer holds `len` bytes, `out` written), `1` unchanged (nothing written), `2`
+  too small (`out` written, `out->len` is the size to retry with), `-1` no snapshot
+  yet, `-2` a null pointer.
+- **`submit`** takes a pick that names the token it was shown under. Results: `0`
+  accepted (it waits for the game's next frame in that menu), otherwise a refusal:
+  `-20` no snapshot, `-21` snapshot older than 2 s, `-22` no battle, `-23` another
+  battle, `-24` another menu, `-25` the menu does not take that kind, `-26` index out
+  of range (or the move/party count is not in the snapshot), `-27` protocol, `-28`
+  empty, `-29` too large, `-30` not an object, **`-31` token is not the current menu
+  incarnation**, **`-32` another battler**. Argument errors: `-2` null pointer, `-3`
+  a kind or menu code the protocol lacks (a pick always names menu 1..4).
 
-`state` is `{frame, battle_id, has_battle, menu}`, the same values as the Ruby
-arguments.
+Menu codes: 1 `command`, 2 `fight`, 3 `party`, 4 `bag`; 0 is "none" (a snapshot
+between menus; never a pick's menu). Battler `-1` is "none".
 
-### Rules
+### No game-side C export
 
-- **Bounded.** One snapshot (the newest) and one pending pick. Nothing grows.
-- **Fresh.** A pick is refused when the newest snapshot is older than 2 s of wall-clock
-  time (the game stopped publishing). A pending pick expires after 180 game frames,
-  counted on the game's own frame counter, so a paused game keeps it.
-- **Checked against context.** `submit` needs: a snapshot, a battle in it, the battle
-  and menu the panel named, a menu that takes that kind (`action`: command; `fight`:
-  fight; `switch`: command or party; `back`: fight), an index in range, and for `fight`
-  and `switch` an index within the active battler's moves / the party (read from the
-  snapshot; the active battler is `battle.menuBattler`).
-- **Checked again at the game.** `take` drops the pick when the battle is not the one
-  it was made for, when it has expired, or when the game is in a menu that does not
-  take it. Between menus (`nil`) it waits for its TTL.
-- **One pending pick.** A later accepted pick replaces an earlier one.
-- **Cleared per run.** `companion::clear()` (called at engine start) forgets the snapshot
-  and the pick but not the sequence, so a reader's last sequence stays valid.
-
-Refusal codes (C-ABI, negative): `-20` no snapshot, `-21` stale, `-22` no battle,
-`-23` battle changed, `-24` menu changed, `-25` wrong menu for the kind, `-26` index out
-of range, `-27` protocol, `-28` empty, `-29` too large, `-30` not a JSON object.
-Argument errors: `-2` null pointer, `-3` a kind or menu code the protocol lacks.
+There is no C export for the game side. The game runs in the same Magnus VM as
+the engine (`ruby_host.rs`): the libretro shim in the sibling worktree
+(`susanoo-libretro`) hands its preload to `enable_pokedaisy_preload` and gets the
+Magnus module, as the launcher does. A C game-side entry would have no consumer, so
+it is not part of the ABI.
 
 ## Opt-in and ordering
 
 1. **The host opts in before the game starts:** `companion::enable_pokedaisy_preload(source)`
-   with the app's trusted preload source (PokeDaisy's extractor, app-owned). Nothing
-   else changes without this call. (No JNI entry point yet: the host adapter is a
-   separate stage.)
-2. **`companion::install(ruby)`** (called by `ruby_host.rs` as before, before the game's
-   scripts): when opted in, it defines `SusanooCompanionChannel`, then evaluates the
-   preload. The launcher's `SusanooHost` and `companion.rb` are **not** evaluated in
-   that VM.
-3. **The preload then**, per `Graphics.update` (the game thread): hooks, then
-   `take_action` for a pick (handed to the game's own `request`), then the snapshot
-   every 15 frames through `publish`. Picks are asked each frame; snapshots every 15.
-4. **The host** reads the snapshot and the context, shows the panel, and submits the
-   pick with the battle and menu it read. The game takes it at its next frame where it
-   is still valid.
-5. **`clear()`** runs at engine start (`nativeStart`), before the VM. A new run inherits
-   nothing.
+   with the app's trusted preload source. The libretro shim does this today under its
+   `pokedaisy-companion` feature. Nothing else changes without the call.
+2. **`companion::install(ruby)`** (from `ruby_host.rs`, before the game's scripts): when
+   opted in it defines `SusanooCompanionChannel`, then evaluates the preload. The
+   launcher's `SusanooHost` and `companion.rb` are not evaluated in that VM.
+3. **The preload, per `Graphics.update` (game thread):** the battle hook and menu
+   wrappers run as the game calls them (each menu entry calls `menu_enter`); then
+   `take_action` (every frame, so a pick is taken in the frame its menu is open); then
+   the snapshot every 15 frames through `publish`.
+4. **The host** reads the snapshot with `read`, shows the panel, and submits a pick
+   with the token it read. The game takes it at its next frame, if still valid.
+5. **`clear()`** runs at engine start (`nativeStart`), before the VM. Tokens keep
+   counting, so nothing from the last run is valid in the next.
 
 ## Recommended PokeDaisy changes (not applied; PokeDaisy is untouched)
 
 The patch is `tests/companion/pokedaisy/pokedaisy-channel.patch`, against
-`linux/pc_games/pokedaisy_companion.rb` as of PokeDaisy commit `2b8a9c04` (the last
-commit touching that file; the file is unchanged at `4e867f72`). It makes four
-surgical edits, all guarded so that the mailbox path is the default:
+`linux/pc_games/pokedaisy_companion.rb` at PokeDaisy commit `2b8a9c04` (the last
+commit touching that file; unchanged through `4e867f72`). Edits, all guarded so the
+mailbox stays the default:
 
-1. Constant: `CHANNEL_PROTOCOL = 1`.
-2. `channel?`: asks once whether `SusanooCompanionChannel` is defined on protocol 1.
-3. `game_frame`, `take_channel_pick`: the per-frame pick, through the game's own
-   `request(kind, index)`. Errors are rescued; a raising channel never reaches the game.
-4. `publish`: when `channel?`, calls `SusanooCompanionChannel.publish(data, 1,
-   game_frame, battle&.object_id, menu)` and returns; otherwise the mailbox code runs
-   unchanged. `tick` calls `take_channel_pick if channel?` before its every-15-frames
-   publish.
+1. Constant `CHANNEL_PROTOCOL = 1`.
+2. `channel?` (asked once per VM), `game_frame`, `take_channel_pick`.
+3. `menu_enter(kind, battler = menu_battler)` and `menu_id`: the counter that makes
+   each menu entry its own incarnation. Every place that set `menu` now calls it:
+   the generic command, fight, bag and party wrappers, Reborn's shared
+   `hook_scene` wrappers (command, fight, fight DX, bag, party for switches) and the
+   battle's own item-menu wrapper. Exits still set `menu = nil`. The battler is kept
+   when a menu names none, as before.
+4. `publish` passes `(data, CHANNEL_PROTOCOL, game_frame, battle&.object_id, menu,
+   menu_battler, menu_id)` when `channel?`; otherwise the mailbox code runs unchanged.
+   `tick` calls `take_channel_pick if channel?` (every frame, before its every-15-frames
+   publish), which passes `(game_frame, battle&.object_id, menu, menu_battler, menu_id)`
+   and hands a pick to the game's own `request`.
 
-Checked in `tests/companion/pokedaisy/run.sh`: the patch applies to a copy of the file,
-passes `ruby -c`, the channel mode publishes and takes as above (including a raising
-channel), and the legacy mode's mailbox is **byte-identical** to the unpatched file's
-(SHA-256 `8ef4093b…6da070` for the stub run).
+What the variant checks found about the battle field the preload already emits (no
+change needed for it): every variant's battle hash carries `menu` and `menuBattler`,
+and `player` entries carry `index` and `moves`. Generic (`battle_snapshot`), Reborn
+(`PokeDaisyReborn.battle`) and Classic (`PokeDaisyClassic.battle`) all do. The
+fight-menu count the channel checks is the moves of the battler `menuBattler` names.
+Turn numbers are not in the battle field and are not needed: a new turn always enters
+a menu again, which is a new `menu_id`.
+
+Checks, in `tests/companion/pokedaisy/run.sh`:
+
+- the patch applies to a copy of the file and passes `ruby -c`;
+- `test.rb` channel mode: publishes and takes with the seven and five typed
+  arguments, counts menu entries, survives a raising channel;
+- `test.rb` legacy mode, and the legacy mailbox is byte-identical to the unpatched
+  file's (SHA-256 `8ef4093b…6da070` for the stub run);
+- `variants.rb` on generic, reborn and classic: the battle is driven through the real
+  `pbStartBattle` hook and the real menu wrappers (command for battler 0, command for
+  battler 2, fight, bag); each entry gets its own `menu_id`, the battle field names the
+  menu and battler the channel was told, and the active battler's move count is the
+  battle's;
+- the fight menu's snapshot of each variant is committed in `fixtures/` and compared
+  byte for byte (`UPDATE=1` regenerates); `companion_fixtures.rs` feeds each one to the
+  channel.
 
 The runner needs PokeDaisy's file (`POKEDAISY_PRELOAD=…`, default
-`~/Projects/android/pokedaisy/linux/pc_games/pokedaisy_companion.rb`); it skips with
-exit 77 without one.
+`~/Projects/android/pokedaisy/linux/pc_games/pokedaisy_companion.rb`) and skips with
+exit 77 without one. `pokedaisy-channel.patch` has blank context lines (a single
+space each), which unified diff requires; `.gitattributes` in that directory turns
+off the whitespace check for the `.patch` file only, so `git show --check` stays
+clean for the rest.
 
-**What stays for the libretro core and the desktop:** those VMs do not define
-`SusanooCompanionChannel`, so the mailbox remains their transport. Replacing it there
-needs the core's Ruby binding to call the game-side C-ABI (above) — a separate worker's
-work.
+**Libretro and desktop:** their VMs do not define `SusanooCompanionChannel` unless
+they opt in, so the mailbox stays their transport until a build opts in.
 
 ## Gaps and open issues
 
-- **Not run in a game.** The Ruby side is checked against stubs and the Rust side in a
-  real VM, not against Essentials or PokeDaisy objects.
-- **No host adapter.** Nothing calls `enable_pokedaisy_preload`, reads the snapshot
-  into the companion, or submits picks from the Android app or the libretro host. The
-  C-ABI is the contract for that stage.
-- **Symbols.** The `susanoo_companion_*` functions are exported from `libsusanoo` (the
-  cdylib); checked with `nm -D` on the desktop build. Not checked in the Android `.so`.
+- **Not run in a game.** The Ruby side is checked against stubs of the variants'
+  objects; the Rust side in a real VM and against the committed fixtures. No
+  Essentials or PokeDaisy game was run.
+- **Variant stubs are not the games.** `variants.rb` stubs the methods the preload
+  calls on each engine's objects (the names come from the preload's own code). A
+  mismatch with a real game's method names would show as a missing field (guarded
+  to nil), not as an error, so a real-game check is still needed per variant.
+- **The publish dedupe.** `publish` skips a snapshot equal to the last one. Snapshots
+  carry `frame`, so consecutive snapshots never match and every 15-frame publish goes
+  out; a menu entry is therefore visible to the host within at most 15 frames.
+- **Symbols.** This change exports only the three host functions from the cdylib
+  (`libsusanoo`), checked with `nm -D` on the desktop build. Not checked in the
+  Android `.so`.
+- **Counts.** A fight or switch pick needs the move count or party size in the
+  snapshot of its token; without them it is refused (`-26`), never guessed.
 - **Battle identity.** `battle&.object_id` is stable for one battle in one VM. A
-  binding that cannot give one must pass `nil` and gets no picks (safe, but no picks).
-- **Move and party counts** come from the snapshot. A snapshot without `menuBattler`
-  skips the move check; the game's own menu still refuses a bad move.
-- **Snapshot size.** PokeDaisy's largest snapshot is ~6 KB in the notes; the bound is
-  256 KiB. Over the bound, the snapshot is refused and the host keeps the previous one.
-- **No device, no emulator, no network** were used. Nothing here is on a phone.
+  binding that cannot give one must pass nil and gets no picks (safe).
+- **No device, no emulator, no network**: nothing here ran on a phone or in a
+  game.

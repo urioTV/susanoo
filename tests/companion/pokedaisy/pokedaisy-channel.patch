@@ -18,7 +18,63 @@
    # Essentials' stat keys, in the order "stats" sends them.
    STAT_KEYS = [:HP, :ATTACK, :DEFENSE, :SPECIAL_ATTACK, :SPECIAL_DEFENSE, :SPEED]
    # A battler's stat stages, in the order the companion keeps them (its battle stats, then accuracy and evasion).
-@@ -330,9 +335,38 @@
+@@ -113,6 +118,19 @@
+     attr_accessor :menu, :menu_battler
+   end
+ 
++  # Every entry into a battle menu is a new menu incarnation: the channel's token changes with it, so a pick made for one
++  # entry never reaches another (the same menu again next turn, another battler's, a menu re-entered with no frame between).
++  # The battler is kept unless one is given, as the menus always kept it.
++  def self.menu_enter(kind, battler = menu_battler)
++    @menu_id = menu_id + 1
++    self.menu = kind
++    self.menu_battler = battler
++  end
++
++  def self.menu_id
++    @menu_id || 0
++  end
++
+   def self.request(kind, arg = nil)
+     @pick = { kind: kind, arg: arg, frame: @frame }
+   end
+@@ -255,23 +273,21 @@
+       end
+ 
+       def pbCommandMenuEx(idxBattler, *args, &block)
+-        PokeDaisyCompanion.menu = "command"
+-        PokeDaisyCompanion.menu_battler = idxBattler
++        PokeDaisyCompanion.menu_enter("command", idxBattler)
+         super
+       ensure
+         PokeDaisyCompanion.menu = nil
+       end
+ 
+       def pbFightMenu(idxBattler, *args, &block)
+-        PokeDaisyCompanion.menu = "fight"
+-        PokeDaisyCompanion.menu_battler = idxBattler
++        PokeDaisyCompanion.menu_enter("fight", idxBattler)
+         super
+       ensure
+         PokeDaisyCompanion.menu = nil
+       end
+ 
+       def pbItemMenu(idxBattler, *args, &block)
+-        PokeDaisyCompanion.menu = "bag"
++        PokeDaisyCompanion.menu_enter("bag")
+         super
+       ensure
+         PokeDaisyCompanion.menu = nil
+@@ -285,7 +301,7 @@
+           PokeDaisyCompanion.drop_pick
+           return if block.call(p[:arg], nil)
+         end
+-        PokeDaisyCompanion.menu = "party"
++        PokeDaisyCompanion.menu_enter("party")
+         super
+       ensure
+         PokeDaisyCompanion.menu = nil
+@@ -330,9 +346,39 @@
      4.times { |i| b.setbyte(off + i, (v >> (8 * i)) & 0xFF) }
    end
  
@@ -40,7 +96,7 @@
 +  # The companion's pick from the channel, taken on this (the game's) thread: a typed value, handed to request() as the
 +  # companion's own pick was. Nothing is evaluated; a refused or missing pick is nil.
 +  def self.take_channel_pick
-+    pick = ::SusanooCompanionChannel.take_action(game_frame, battle&.object_id, menu)
++    pick = ::SusanooCompanionChannel.take_action(game_frame, battle&.object_id, menu, menu_battler, menu_id)
 +    request(pick[:kind], pick[:index]) if pick
 +  rescue Exception
 +    nil
@@ -50,14 +106,15 @@
      return if data == @last # nothing new: the host's read finds the same sequence number
      @last = data
 +    if channel?
-+      # The snapshot as it is, with the typed context the channel checks a pick against (the battle's id, the menu).
-+      ::SusanooCompanionChannel.publish(data, CHANNEL_PROTOCOL, game_frame, battle&.object_id, menu)
++      # The snapshot as it is, with the typed context the channel checks a pick against: the battle, the menu, its battler
++      # and its menu entry (the channel's token comes from these).
++      ::SusanooCompanionChannel.publish(data, CHANNEL_PROTOCOL, game_frame, battle&.object_id, menu, menu_battler, menu_id)
 +      return
 +    end
      b = buffer
      s = data.b
      s = s[0, CAPACITY] if s.bytesize > CAPACITY
-@@ -669,6 +703,7 @@
+@@ -669,6 +715,7 @@
      hook_map_menu
      hook_pad_cancel
      hook_speedup
@@ -65,3 +122,40 @@
      return if @frame % EVERY != 0
      publish(j(snapshot))
    rescue Exception => e
+@@ -1001,8 +1048,7 @@
+     { pbCommandMenuEx: "command", pbFightMenu: "fight", pbFightMenuDX: "fight", pbItemMenu: "bag" }.each do |m, kind|
+       next unless sc.method_defined?(m)
+       PokeDaisyCompanion.wrap(sc, m) do |orig, args, blk|
+-        PokeDaisyCompanion.menu = kind
+-        PokeDaisyCompanion.menu_battler = args[0] unless kind == "bag"
++        PokeDaisyCompanion.menu_enter(kind, kind == "bag" ? PokeDaisyCompanion.menu_battler : args[0])
+         orig.(*args, &blk)
+       ensure
+         PokeDaisyCompanion.menu = nil
+@@ -1016,7 +1062,7 @@
+           next slot
+         end
+         begin
+-          PokeDaisyCompanion.menu = "party"
++          PokeDaisyCompanion.menu_enter("party")
+           orig.(*args, &blk)
+         ensure
+           PokeDaisyCompanion.menu = nil
+@@ -1031,7 +1077,7 @@
+           next({ indices[0] => slot }) if slot
+         end
+         begin
+-          PokeDaisyCompanion.menu = "party"
++          PokeDaisyCompanion.menu_enter("party")
+           orig.(*args, &blk)
+         ensure
+           PokeDaisyCompanion.menu = nil
+@@ -1040,7 +1086,7 @@
+     end
+     if defined?(::PokeBattle_Battle) && ::PokeBattle_Battle.method_defined?(:pbItemMenu) && !sc.method_defined?(:pbItemMenu)
+       PokeDaisyCompanion.wrap(::PokeBattle_Battle, :pbItemMenu) do |orig, args, blk|
+-        PokeDaisyCompanion.menu = "bag"
++        PokeDaisyCompanion.menu_enter("bag")
+         orig.(*args, &blk)
+       ensure
+         PokeDaisyCompanion.menu = nil

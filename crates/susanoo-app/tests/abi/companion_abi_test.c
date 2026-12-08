@@ -1,8 +1,9 @@
 /*
- * The companion channel's C-ABI, from a C compiler: the header's constants and
- * struct layout, and the calls that need no game (no snapshot yet). The game's
- * side (a published snapshot, a pick taken in the battle) is covered by the Rust
- * tests (crates/susanoo-app/tests/companion_abi.rs, companion_channel_vm.rs).
+ * The companion channel's host C-ABI, compiled by a C compiler against the header and
+ * linked to the cdylib: constants, struct layout, exported symbols, and the argument and
+ * no-snapshot paths. The read/submit round trip with tokens is exercised through the same
+ * extern "C" functions in crates/susanoo-app/tests/companion_abi.rs (the game side there
+ * is the publish the Ruby glue calls); no game-side C export exists or is needed.
  *
  * Built and run by run.sh; exits 0 when every check passes.
  */
@@ -15,22 +16,24 @@
 
 static int failures;
 
-#define CHECK(cond)                                                        \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      fprintf(stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #cond);   \
-      failures++;                                                          \
-    }                                                                      \
+#define CHECK(cond)                                                      \
+  do {                                                                   \
+    if (!(cond)) {                                                       \
+      fprintf(stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #cond); \
+      failures++;                                                        \
+    }                                                                    \
   } while (0)
 
-/* The layout the Rust side pins (abi.rs, SusanooCompanionPick). */
-_Static_assert(sizeof(SusanooCompanionPick) == 24, "pick is 24 bytes");
+/* The layouts the Rust side pins (abi.rs: size_of checks). */
+_Static_assert(sizeof(SusanooCompanionPick) == 32, "pick is 32 bytes");
 _Static_assert(offsetof(SusanooCompanionPick, kind) == 0, "kind at 0");
 _Static_assert(offsetof(SusanooCompanionPick, index) == 4, "index at 4");
-_Static_assert(offsetof(SusanooCompanionPick, battle_id) == 8, "battle_id at 8");
-_Static_assert(offsetof(SusanooCompanionPick, menu) == 16, "menu at 16");
-_Static_assert(sizeof(SusanooCompanionContext) == 24, "context is 24 bytes");
-_Static_assert(sizeof(SusanooCompanionGameState) == 24, "game state is 24 bytes");
+_Static_assert(offsetof(SusanooCompanionPick, battler) == 8, "battler at 8");
+_Static_assert(offsetof(SusanooCompanionPick, menu) == 12, "menu at 12");
+_Static_assert(offsetof(SusanooCompanionPick, battle_id) == 16, "battle_id at 16");
+_Static_assert(offsetof(SusanooCompanionPick, token) == 24, "token at 24");
+_Static_assert(sizeof(SusanooCompanionSnapshot) == 48, "snapshot header is 48 bytes");
+_Static_assert(offsetof(SusanooCompanionSnapshot, len) == 24, "len at 24");
 
 int main(void) {
   /* Constants the Rust side defines. */
@@ -41,108 +44,40 @@ int main(void) {
   CHECK(SUSANOO_COMPANION_READ_NONE == -1);
   CHECK(SUSANOO_COMPANION_PANIC == -100);
   CHECK(SUSANOO_COMPANION_REFUSED_NO_SNAPSHOT == -20);
-  CHECK(SUSANOO_COMPANION_REFUSED_BAD_INDEX == -26);
   CHECK(SUSANOO_COMPANION_REFUSED_PROTOCOL == -27);
-  CHECK(SUSANOO_COMPANION_TAKE_PICK == 1 && SUSANOO_COMPANION_TAKE_NONE == 0);
+  CHECK(SUSANOO_COMPANION_REFUSED_INCARNATION == -31);
+  CHECK(SUSANOO_COMPANION_REFUSED_BATTLER_CHANGED == -32);
+  CHECK(SUSANOO_COMPANION_NO_BATTLER == -1);
+  CHECK(SUSANOO_COMPANION_MENU_BAG == 4u);
 
   /* Nothing published yet: read says so and writes nothing. */
-  uint8_t buf[16];
-  memset(buf, 0xAB, sizeof buf);
-  size_t len = 12345;
-  uint64_t seq = 777;
-  CHECK(susanoo_companion_read(0, buf, sizeof buf, &len, &seq) == SUSANOO_COMPANION_READ_NONE);
-  CHECK(len == 12345 && seq == 777);
-  CHECK(buf[0] == 0xAB && buf[15] == 0xAB);
-
-  SusanooCompanionContext context;
-  CHECK(susanoo_companion_context(&context) == SUSANOO_COMPANION_CONTEXT_NONE);
-  CHECK(susanoo_companion_context(NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
+  uint8_t buf[1024];
+  SusanooCompanionSnapshot header;
+  memset(&header, 0xAB, sizeof header);
+  SusanooCompanionSnapshot before = header;
+  CHECK(susanoo_companion_read(0, buf, sizeof buf, &header) == SUSANOO_COMPANION_READ_NONE);
+  CHECK(memcmp(&header, &before, sizeof header) == 0);
 
   /* Bad arguments are reported, never dereferenced. */
-  CHECK(susanoo_companion_read(0, buf, sizeof buf, NULL, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
-  CHECK(susanoo_companion_read(0, NULL, 8, &len, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
+  CHECK(susanoo_companion_read(0, buf, sizeof buf, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
+  CHECK(susanoo_companion_read(0, NULL, 8, &header) == SUSANOO_COMPANION_BAD_ARGUMENT);
   CHECK(susanoo_companion_submit(NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
 
-  /* Codes outside the protocol. */
-  SusanooCompanionPick pick = {.kind = 9, .index = 0, .battle_id = 1, .menu = SUSANOO_COMPANION_MENU_FIGHT};
-  CHECK(susanoo_companion_submit(&pick) == SUSANOO_COMPANION_BAD_CODE);
-  pick.kind = SUSANOO_COMPANION_FIGHT;
-  pick.menu = 42;
-  CHECK(susanoo_companion_submit(&pick) == SUSANOO_COMPANION_BAD_CODE);
-
-  /* A well-formed pick with no snapshot is refused, not queued. */
-  pick.menu = SUSANOO_COMPANION_MENU_FIGHT;
-  pick.index = 0;
+  /* A pick with no snapshot is refused, not queued. */
+  SusanooCompanionPick pick = {.kind = SUSANOO_COMPANION_FIGHT, .index = 0,
+                               .battler = 0, .menu = SUSANOO_COMPANION_MENU_FIGHT,
+                               .battle_id = 5, .token = 1};
   CHECK(susanoo_companion_submit(&pick) == SUSANOO_COMPANION_REFUSED_NO_SNAPSHOT);
+  pick.menu = 0;
+  CHECK(susanoo_companion_submit(&pick) == SUSANOO_COMPANION_BAD_CODE);
+  pick.menu = SUSANOO_COMPANION_MENU_FIGHT;
+  pick.battler = -2;
+  CHECK(susanoo_companion_submit(&pick) == SUSANOO_COMPANION_BAD_CODE);
+  pick.battler = 0;
 
-  /* The read-size query on an empty channel: a null buffer with capacity 0. */
-  CHECK(susanoo_companion_read(0, NULL, 0, &len, NULL) == SUSANOO_COMPANION_READ_NONE);
-
-  /*
-   * The whole channel without Ruby: the game's binding publishes and takes (the
-   * game side), the host reads, learns the context and picks (the host side).
-   */
-  static const char snapshot[] =
-      "{\"v\":9,\"party\":[{}],\"battle\":{\"menuBattler\":0,\"menu\":\"fight\","
-      "\"player\":[{\"index\":0,\"moves\":[{},{}]}]}}";
-  size_t snapshot_len = strlen(snapshot);
-  SusanooCompanionGameState game = {.frame = 100, .battle_id = 5, .has_battle = 1,
-                                    .menu = SUSANOO_COMPANION_MENU_FIGHT};
-  CHECK(susanoo_companion_game_publish((const uint8_t *)snapshot, snapshot_len, 2, &game) ==
-        SUSANOO_COMPANION_REFUSED_PROTOCOL);
-  CHECK(susanoo_companion_game_publish(NULL, 3, SUSANOO_COMPANION_PROTOCOL, &game) ==
-        SUSANOO_COMPANION_BAD_ARGUMENT);
-  game.menu = 77;
-  CHECK(susanoo_companion_game_publish((const uint8_t *)snapshot, snapshot_len, 1, &game) ==
-        SUSANOO_COMPANION_BAD_CODE);
-  game.menu = SUSANOO_COMPANION_MENU_FIGHT;
-  CHECK(susanoo_companion_game_publish((const uint8_t *)snapshot, snapshot_len, 1, &game) ==
-        SUSANOO_COMPANION_SUBMIT_ACCEPTED);
-
-  /* The host reads it, into its own buffer, with the sequence it was numbered. */
-  uint8_t copy[1024];
-  size_t copied = 0;
-  uint64_t copied_seq = 0;
-  CHECK(susanoo_companion_read(0, copy, sizeof copy, &copied, &copied_seq) ==
-        SUSANOO_COMPANION_READ_COPIED);
-  CHECK(copied == snapshot_len && memcmp(copy, snapshot, snapshot_len) == 0);
-  CHECK(copied_seq == 1);
-  CHECK(susanoo_companion_read(copied_seq, copy, sizeof copy, &copied, &copied_seq) ==
-        SUSANOO_COMPANION_READ_UNCHANGED);
-
-  SusanooCompanionContext ctx;
-  CHECK(susanoo_companion_context(&ctx) == 0);
-  CHECK(ctx.seq == 1 && ctx.has_battle == 1 && ctx.battle_id == 5 &&
-        ctx.menu == SUSANOO_COMPANION_MENU_FIGHT);
-
-  /* The host picks the move the panel showed (battle 5, fight menu). */
-  SusanooCompanionPick host = {.kind = SUSANOO_COMPANION_FIGHT, .index = 1, .battle_id = ctx.battle_id,
-                               .menu = ctx.menu};
-  CHECK(susanoo_companion_submit(&host) == SUSANOO_COMPANION_SUBMIT_ACCEPTED);
-
-  /* The game takes it on its own thread, once, in its menu. */
-  SusanooCompanionPick taken = {0};
-  CHECK(susanoo_companion_game_take(&game, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
-  game.frame = 101;
-  game.menu = SUSANOO_COMPANION_MENU_NONE; /* between menus: it waits */
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_NONE);
-  game.menu = SUSANOO_COMPANION_MENU_FIGHT;
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_PICK);
-  CHECK(taken.kind == SUSANOO_COMPANION_FIGHT && taken.index == 1 && taken.battle_id == 5 &&
-        taken.menu == SUSANOO_COMPANION_MENU_FIGHT);
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_NONE);
-
-  /* A pick the game is not in the battle for is dropped, not kept. */
-  CHECK(susanoo_companion_submit(&host) == SUSANOO_COMPANION_SUBMIT_ACCEPTED);
-  game.battle_id = 6;
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_NONE);
-  game.battle_id = 5;
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_NONE);
-
-  /* A pick the game cannot write to is not consumed: it waits for a good call. */
-  CHECK(susanoo_companion_submit(&host) == SUSANOO_COMPANION_SUBMIT_ACCEPTED);
-  CHECK(susanoo_companion_game_take(&game, NULL) == SUSANOO_COMPANION_BAD_ARGUMENT);
-  CHECK(susanoo_companion_game_take(&game, &taken) == SUSANOO_COMPANION_TAKE_PICK);
+  /* Size query on an empty channel. */
+  SusanooCompanionSnapshot size_only = {0};
+  CHECK(susanoo_companion_read(0, NULL, 0, &size_only) == SUSANOO_COMPANION_READ_NONE);
 
   if (failures) {
     fprintf(stderr, "%d check(s) failed\n", failures);

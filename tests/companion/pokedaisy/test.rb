@@ -55,15 +55,15 @@ if mode == "channel"
       def protocol = PROTOCOL
 
       # Refuses what the Rust side refuses: another protocol, a non-object, a negative frame.
-      def publish(json, protocol, frame, battle_id, menu)
-        $calls << [:publish, json, protocol, frame, battle_id, menu]
+      def publish(json, protocol, frame, battle_id, menu, battler, menu_id)
+        $calls << [:publish, json, protocol, frame, battle_id, menu, battler, menu_id]
         return false unless protocol == PROTOCOL && json.is_a?(String) && json.start_with?("{")
         return false unless frame.is_a?(Integer) && frame >= 0
         true
       end
 
-      def take_action(frame, battle_id, menu)
-        $calls << [:take, frame, battle_id, menu]
+      def take_action(frame, battle_id, menu, battler, menu_id)
+        $calls << [:take, frame, battle_id, menu, battler, menu_id]
         raise "a broken channel" if @raise_on_take
         @picks.shift
       end
@@ -80,7 +80,7 @@ when "channel"
   check "the snapshot is published through the channel every 15 frames", publishes.size == 1
   pub = publishes.first
   check "it carries the snapshot JSON, the protocol and the game's frame", pub && pub[1].start_with?('{"v":9') && pub[2] == 1 && pub[3] == 15
-  check "with no battle and no menu", pub && pub[4].nil? && pub[5].nil?
+  check "with no battle, no menu, no battler and no menu entry", pub && pub[4].nil? && pub[5].nil? && pub[6].nil? && pub[7] == 0
   check "the channel is asked for a pick every frame", $calls.count { |c| c[0] == :take } == 15
   check "the mailbox is not written while the channel is there",
         PokeDaisyCompanion.instance_variable_get(:@buf).nil?
@@ -93,15 +93,24 @@ when "channel"
         pick && pick[:kind] == :fight && pick[:arg] == 2
   check "the pick names the frame it was made on", pick && pick[:frame] == 16
 
-  # Battle context: the battle's id and the menu go with the snapshot and with every pick request.
+  # Menu entries: each entry is counted, and a menu that keeps its battler keeps it.
+  PokeDaisyCompanion.menu_enter("command", 2)
+  check "a menu entry counts up and names its battler", PokeDaisyCompanion.menu_id == 1 && PokeDaisyCompanion.menu_battler == 2
+  PokeDaisyCompanion.menu_enter("bag")
+  check "a menu without a battler keeps the last one", PokeDaisyCompanion.menu_battler == 2 && PokeDaisyCompanion.menu_id == 2
+  PokeDaisyCompanion.menu = nil
+
+  # Battle context: the battle, the menu, its battler and its entry go with the snapshot and with every pick request.
   battle = Object.new
   PokeDaisyCompanion.battle = battle
-  PokeDaisyCompanion.menu = "fight"
+  PokeDaisyCompanion.menu_enter("fight", 0)
   15.times { Graphics.update }
   pub = $calls.select { |c| c[0] == :publish }.last
-  check "the snapshot names the battle and the menu", pub[4] == battle.object_id && pub[5] == "fight"
+  check "the snapshot names the battle, the menu, the battler and the entry",
+        pub[4] == battle.object_id && pub[5] == "fight" && pub[6] == 0 && pub[7] == 3
   take = $calls.select { |c| c[0] == :take }.last
-  check "the pick is asked with the battle and the menu", take[2] == battle.object_id && take[3] == "fight"
+  check "the pick is asked with the battle, the menu, the battler and the entry",
+        take[2] == battle.object_id && take[3] == "fight" && take[4] == 0 && take[5] == 3
   PokeDaisyCompanion.battle = nil
   PokeDaisyCompanion.menu = nil
 

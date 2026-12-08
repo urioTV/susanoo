@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Checks the recommended PokeDaisy preload change (pokedaisy-channel.patch) against Susanoo's channel contract:
-# applies the patch to a copy of PokeDaisy's preload, syntax-checks it, runs the stubbed checks in channel and
-# legacy modes, and compares the legacy mailbox with the unpatched file's. Nothing in PokeDaisy is touched.
+# Checks the recommended PokeDaisy preload change (pokedaisy-channel.patch) against Susanoo's channel contract. Applies the
+# patch to a copy of PokeDaisy's preload (nothing in PokeDaisy is touched), then:
+#   - syntax-checks it and runs the stubbed checks in channel and legacy modes (test.rb);
+#   - checks the legacy mailbox is byte-identical to the unpatched file's;
+#   - drives each supported engine variant (variants.rb: generic, reborn, classic) through the real battle hook, menu
+#     wrappers and snapshot code, and compares the fight menu's snapshot with the committed fixture.
 #
 #   POKEDAISY_PRELOAD=/path/to/pokedaisy/linux/pc_games/pokedaisy_companion.rb ./run.sh
+#   UPDATE=1 ./run.sh      regenerates fixtures/ (review the diff before committing)
 #
 # Exit 0 when all pass; 77 (skipped) when no PokeDaisy checkout is found.
 set -euo pipefail
@@ -21,7 +25,7 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/orig" "$WORK/patched/linux/pc_games"
+mkdir -p "$WORK/orig" "$WORK/patched/linux/pc_games" "$WORK/fixtures"
 cp "$SRC" "$WORK/orig/pokedaisy_companion.rb"
 cp "$SRC" "$WORK/patched/linux/pc_games/pokedaisy_companion.rb"
 
@@ -39,3 +43,16 @@ if [ "$orig_hash" != "$patched_hash" ]; then
   exit 1
 fi
 echo "ok   the legacy mailbox is byte-identical to the unpatched preload ($orig_hash)"
+
+for variant in generic reborn classic; do
+  "$RUBY" "$HERE/variants.rb" "$PATCHED" "$variant" "$WORK/fixtures/$variant.json"
+  if [ -n "${UPDATE:-}" ]; then
+    mkdir -p "$HERE/fixtures"
+    cp "$WORK/fixtures/$variant.json" "$HERE/fixtures/$variant.json"
+    echo "updated fixtures/$variant.json"
+  elif ! cmp -s "$WORK/fixtures/$variant.json" "$HERE/fixtures/$variant.json"; then
+    echo "FAIL: fixtures/$variant.json differs from what the patched preload emits (UPDATE=1 to regenerate)" >&2
+    exit 1
+  fi
+done
+echo "ok   the fixtures match the patched preload on every variant"

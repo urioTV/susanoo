@@ -1,10 +1,13 @@
-//! The PokeDaisy channel's Ruby side, in a real VM: the opted-in install
-//! defines `SusanooCompanionChannel` and not the launcher's `SusanooHost`, and
-//! the preload's calls return what the channel's rules say, on the game thread.
+//! The PokeDaisy channel's Ruby side, in a real VM: the opted-in install defines
+//! `SusanooCompanionChannel` and not the launcher's `SusanooHost`, and the
+//! preload's calls return what the channel's rules say, on the game thread.
 //!
 //! One VM per process, so this file holds one test.
 
+use std::time::Instant;
+
 use susanoo::companion;
+use susanoo::companion::channel::{Action, Kind};
 use susanoo_ruby::vm::{Options, Vm};
 
 /// A stand-in for the app's preload: it makes the calls a real preload makes
@@ -16,12 +19,12 @@ module ChannelProbe
 end
 ChannelProbe::RESULTS[:protocol] = SusanooCompanionChannel.protocol
 ChannelProbe::RESULTS[:publish_ok] = SusanooCompanionChannel.publish(
-  '{"v":9,"frame":10,"party":[{}],"battle":{"menuBattler":0,"menu":"fight","player":[{"index":0,"moves":[{},{}]}]}}',
-  1, 10, 7, "fight")
-ChannelProbe::RESULTS[:publish_wrong_protocol] = SusanooCompanionChannel.publish("{}", 2, 10, nil, nil)
-ChannelProbe::RESULTS[:publish_not_object] = SusanooCompanionChannel.publish("[]", 1, 10, nil, nil)
-ChannelProbe::RESULTS[:publish_negative_frame] = SusanooCompanionChannel.publish("{}", 1, -1, nil, nil)
-ChannelProbe::RESULTS[:take_nothing] = SusanooCompanionChannel.take_action(10, 7, "fight")
+  '{"v":9,"frame":10,"party":[{}],"battle":{"menu":"fight","menuBattler":0,"player":[{"index":0,"moves":[{},{}]}]}}',
+  1, 10, 7, "fight", 0, 1)
+ChannelProbe::RESULTS[:publish_wrong_protocol] = SusanooCompanionChannel.publish("{}", 2, 10, nil, nil, nil, nil)
+ChannelProbe::RESULTS[:publish_not_object] = SusanooCompanionChannel.publish("[]", 1, 10, nil, nil, nil, nil)
+ChannelProbe::RESULTS[:publish_negative_frame] = SusanooCompanionChannel.publish("{}", 1, -1, nil, nil, nil, nil)
+ChannelProbe::RESULTS[:take_nothing] = SusanooCompanionChannel.take_action(10, 7, "fight", 0, 1)
 "#;
 
 #[test]
@@ -31,9 +34,9 @@ fn the_opted_in_preload_gets_the_channel_and_no_launcher_companion() {
     let ruby = vm.ruby();
     companion::install(ruby).expect("the opted-in install");
 
-    let defined: bool = ruby.eval("defined?(SusanooHost) == nil").expect("defined?");
+    let absent: bool = ruby.eval("defined?(SusanooHost) == nil").expect("defined?");
     assert!(
-        defined,
+        absent,
         "the launcher's SusanooHost stays out of an opted-in VM"
     );
 
@@ -60,20 +63,21 @@ fn the_opted_in_preload_gets_the_channel_and_no_launcher_companion() {
         .expect("take");
     assert!(nothing, "no pick, no Hash");
 
-    // The host side (Rust, the C-ABI's own path) makes a pick in the shown menu.
-    let kind: bool = ruby
-        .eval("ChannelProbe::RESULTS[:publish_ok] && SusanooCompanionChannel.take_action(11, 7, 'fight').nil?")
-        .expect("take between picks");
-    assert!(kind);
+    // The host side (Rust, the C-ABI's own path) picks in the menu the game shows.
+    let token = companion::channel::shared().token();
     companion::channel::shared()
         .submit(
-            companion::channel::Action {
-                kind: companion::channel::Kind::Fight,
-                index: 1,
+            &companion::channel::Pick {
+                action: Action {
+                    kind: Kind::Fight,
+                    index: 1,
+                },
+                token,
+                battle_id: 7,
+                battler: Some(0),
+                menu: "fight".to_string(),
             },
-            7,
-            Some("fight"),
-            std::time::Instant::now(),
+            Instant::now(),
         )
         .expect("the panel's pick is accepted");
 
@@ -81,28 +85,59 @@ fn the_opted_in_preload_gets_the_channel_and_no_launcher_companion() {
     let shape: String = ruby
         .eval(
             r#"
-            pick = SusanooCompanionChannel.take_action(12, 7, "fight")
-            again = SusanooCompanionChannel.take_action(12, 7, "fight")
+            pick = SusanooCompanionChannel.take_action(12, 7, "fight", 0, 1)
+            again = SusanooCompanionChannel.take_action(12, 7, "fight", 0, 1)
             [pick[:kind].class, pick[:kind], pick[:index], pick.keys.sort.inspect, again.inspect].join(" ")
             "#,
         )
         .expect("take");
     assert_eq!(shape, "Symbol fight 1 [:index, :kind] nil");
 
-    // A pick for another battle is dropped, not kept for the next one.
+    // A new menu entry of the same menu is a new incarnation: a pick made for the
+    // old one never reaches it.
+    let stale = companion::channel::Pick {
+        action: Action {
+            kind: Kind::Fight,
+            index: 0,
+        },
+        token,
+        battle_id: 7,
+        battler: Some(0),
+        menu: "fight".to_string(),
+    };
     companion::channel::shared()
-        .submit(
-            companion::channel::Action {
-                kind: companion::channel::Kind::Fight,
-                index: 0,
-            },
-            7,
-            Some("fight"),
-            std::time::Instant::now(),
-        )
+        .submit(&stale, Instant::now())
         .expect("accepted");
+    let refused: bool = ruby
+        .eval(
+            r#"
+            SusanooCompanionChannel.publish('{"v":9,"party":[{}],"battle":{"menu":"fight","menuBattler":0,"player":[{"index":0,"moves":[{},{}]}]}}', 1, 13, 7, "fight", 0, 2)
+            SusanooCompanionChannel.take_action(13, 7, "fight", 0, 2).nil?
+            "#,
+        )
+        .expect("re-entry");
+    assert!(
+        refused,
+        "the re-entered menu (entry 2) does not take entry 1's pick"
+    );
+
+    // A pick for another battle is dropped, not kept for the next one.
+    let token = companion::channel::shared().token();
+    let other = companion::channel::Pick {
+        action: Action {
+            kind: Kind::Fight,
+            index: 0,
+        },
+        token,
+        battle_id: 7,
+        battler: Some(0),
+        menu: "fight".to_string(),
+    };
+    companion::channel::shared()
+        .submit(&other, Instant::now())
+        .expect("accepted in battle 7");
     let dropped: bool = ruby
-        .eval("SusanooCompanionChannel.take_action(13, 8, 'fight').nil? && SusanooCompanionChannel.take_action(14, 7, 'fight').nil?")
+        .eval("SusanooCompanionChannel.take_action(14, 8, 'fight', 0, 2).nil?")
         .expect("another battle");
     assert!(dropped);
 }

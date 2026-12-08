@@ -6,24 +6,44 @@
 //! snapshot over with a call, and takes the companion's picks back with a call.
 //! Nothing here scans memory, evaluates Ruby or touches the game's objects.
 //!
-//! Three rules keep it safe:
+//! # Menu incarnations
 //!
-//! - **Bounded.** One snapshot is kept (the newest); it is at most
-//!   [`MAX_SNAPSHOT_BYTES`] of JSON. One pick is pending at most. Nothing grows.
+//! A pick is answered by the game's *menu incarnation*: one visible entry into
+//! one battle menu, for one battler, in one battle. A menu that is shown again
+//! (the same command menu next turn, the same menu re-entered, another
+//! battler's menu, a new battle or a replayed round) is a new incarnation, and a
+//! pick made for the old one must not reach the new one.
+//!
+//! Every observation the game makes is `(battle, menu entry, menu, battler)`.
+//! The game's menu entry counter (`menu_id`) is bumped on every entry, so two
+//! entries into the same menu always differ. The channel gives each distinct
+//! observation a *token*:
+//!
+//! - contiguous identical observations keep their token, so repeated snapshots
+//!   never invalidate a pick;
+//! - any change of the observation (a new entry, another menu, another battler,
+//!   a battle ending or starting, the menu closing) gives a new token. Tokens
+//!   are never reused, not even across runs ([`Channel::clear`]).
+//!
+//! The game observes every frame ([`Channel::take`]), so a menu that closes
+//! and reopens between two snapshots still changes the token. A snapshot
+//! carries the token it was published under, and a pick names that token; a
+//! pick whose token is no longer the current one is refused, whatever the
+//! host read and whenever.
+//!
+//! # Other rules
+//!
+//! - **Bounded.** One snapshot (the newest, at most [`MAX_SNAPSHOT_BYTES`] of
+//!   JSON) and one pending pick. Nothing grows.
 //! - **Fresh.** A snapshot older than [`SNAPSHOT_FRESH`] (wall clock) refuses a
-//!   pick: the game has stopped publishing, so the panel's picture is not
-//!   trusted. A pick expires after [`ACTION_TTL_FRAMES`] game frames, measured
-//!   by the game's own frame counter, so a paused game keeps it as the game
-//!   would.
-//! - **Typed and checked against context.** A pick is a [`Action`] — `action`,
-//!   `fight`, `switch` or `back` with an index — never a line of Ruby. It is
-//!   accepted only against the battle and the menu the panel was shown
-//!   ([`Channel::submit`]), and consumed only if the game is still in that
-//!   battle and that menu ([`Channel::take`]). Any other state drops it.
+//!   pick: the game has stopped publishing. A pending pick expires after
+//!   [`ACTION_TTL_FRAMES`] game frames, counted on the game's own clock.
+//! - **Typed.** A pick is `action`, `fight`, `switch` or `back` with an index,
+//!   never a line of Ruby.
 //!
 //! This module is plain Rust: no magnus, no Ruby. The Ruby glue is
-//! `channel_ruby.rs`, the C-ABI for a wrapper is `abi.rs`; both call the same
-//! [`Channel`] behind one mutex, which holds no Ruby and never waits on the game.
+//! `channel_ruby.rs`, the host's C-ABI is `abi.rs`; both reach the same
+//! [`Channel`] behind one mutex that is never held while Ruby runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -35,7 +55,9 @@ pub const PROTOCOL: u32 = 1;
 /// The largest snapshot JSON the channel keeps (PokeDaisy's own mailbox size).
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 
-/// How old the newest snapshot may be before a pick is refused.
+/// How old the newest snapshot may be before a pick is refused. Not a latency
+/// budget: picks made on a repeated snapshot of the same incarnation are fine
+/// for as long as the game keeps publishing within this bound.
 pub const SNAPSHOT_FRESH: Duration = Duration::from_secs(2);
 
 /// How many game frames a pending pick waits for its menu before it is dropped
@@ -65,16 +87,6 @@ impl Kind {
             2 => Some(Kind::Switch),
             3 => Some(Kind::Back),
             _ => None,
-        }
-    }
-
-    /// The C-ABI's code for this kind (the inverse of [`Kind::from_code`]).
-    pub fn code(self) -> u32 {
-        match self {
-            Kind::Action => 0,
-            Kind::Fight => 1,
-            Kind::Switch => 2,
-            Kind::Back => 3,
         }
     }
 
@@ -109,7 +121,21 @@ impl Kind {
     }
 }
 
-/// One typed pick.
+/// One typed pick, as the host made it: the menu incarnation it answers (`token`)
+/// and the battle, battler and menu it was shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub action: Action,
+    /// The token of the snapshot the panel read.
+    pub token: u64,
+    pub battle_id: i64,
+    /// The battler whose menu this is (`None` when the menu names none).
+    pub battler: Option<i64>,
+    /// The menu the panel was shown: `command`, `fight`, `party` or `bag`.
+    pub menu: String,
+}
+
+/// One pick the game may take: its kind and index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action {
     pub kind: Kind,
@@ -132,49 +158,77 @@ pub enum Refusal {
     NoSnapshot,
     /// The newest snapshot is older than [`SNAPSHOT_FRESH`].
     Stale,
-    /// The newest snapshot shows no battle.
+    /// The game is in no battle.
     NoBattle,
-    /// The battle the panel was shown is not the one the game is in.
+    /// The pick's token is not the current menu incarnation: the menu was left,
+    /// re-entered, changed, or the battle moved on.
+    IncarnationChanged,
+    /// The pick names another battle than the current incarnation's.
     BattleChanged,
-    /// The menu the panel was shown is not the one the game is in.
+    /// The pick names another menu than the current incarnation's.
     MenuChanged,
-    /// The menu is known but does not take this kind of pick.
+    /// The pick names another battler than the current incarnation's.
+    BattlerChanged,
+    /// The menu does not take this kind of pick.
     WrongMenu,
-    /// The index is outside the kind's range, or past the active battler's moves
-    /// or the party.
+    /// The index is outside the kind's range, or past the active battler's
+    /// moves or the party, or those counts are not in the snapshot.
     BadIndex,
 }
 
-/// What the parts of a snapshot the channel checks picks against say.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The game's observation at one call: its battle, its menu entry, its menu and
+/// its battler. Two equal observations are the same incarnation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observation {
+    pub battle_id: Option<i64>,
+    /// The game's menu entry counter; it changes on every entry into a menu.
+    pub menu_id: Option<u64>,
+    pub menu: Option<String>,
+    pub battler: Option<i64>,
+}
+
+impl Observation {
+    /// A menu without its entry counter cannot be told apart from the same
+    /// menu entered again, so it is observed as no menu at all.
+    fn normalized(mut self) -> Observation {
+        if self.menu_id.is_none() {
+            self.menu = None;
+        }
+        self
+    }
+}
+
+/// The counts a pick is checked against, read from the snapshot of the current
+/// incarnation: the party's size and the active battler's moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
     party: Option<usize>,
     moves: Option<usize>,
 }
 
-/// The newest snapshot, as the preload published it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The newest snapshot, as the preload published it, with the menu incarnation
+/// it was published under.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     /// Counts every accepted publish, across runs: a reader remembers the last
     /// one it copied and asks only for newer ones.
     pub seq: u64,
+    /// The menu incarnation the game was in when it published.
+    pub token: u64,
     /// The game's frame counter at publish time.
     pub frame: u64,
-    /// The battle the game is in (the preload's id for it), if any.
-    pub battle_id: Option<i64>,
-    /// The menu the game waits in (`command`, `fight`, `party`, `bag`), if any.
-    pub menu: Option<String>,
+    /// The game's observation at publish time (battle, menu, battler).
+    pub observation: Observation,
     /// The snapshot's JSON, as published.
     pub json: Vec<u8>,
-    counts: Counts,
     at: Instant,
 }
 
 /// A pick the game has not taken yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pending {
     action: Action,
-    battle_id: i64,
+    token: u64,
     /// The game frame when the pick was accepted: its TTL counts from here.
     since_frame: u64,
 }
@@ -184,6 +238,12 @@ struct Pending {
 #[derive(Debug)]
 pub struct Channel {
     seq: u64,
+    /// The current incarnation's token. Monotonic: never reset, so a token is
+    /// never valid twice.
+    token: u64,
+    /// The last observation; `None` before the first one of a run.
+    current: Option<Observation>,
+    counts: Counts,
     snapshot: Option<Snapshot>,
     /// The newest frame the game reported (a publish or a take).
     game_frame: u64,
@@ -200,142 +260,156 @@ impl Channel {
     pub const fn new() -> Channel {
         Channel {
             seq: 0,
+            token: 0,
+            current: None,
+            counts: Counts {
+                party: None,
+                moves: None,
+            },
             snapshot: None,
             game_frame: 0,
             pending: None,
         }
     }
 
-    /// Stores the game's snapshot. `json` must be one JSON object of at most
-    /// [`MAX_SNAPSHOT_BYTES`]; the preload's `frame`, `battle_id` and `menu` are
-    /// passed typed, so the channel never has to read the game's state. Returns
-    /// the new sequence number.
+    /// The current incarnation's token (0 before the game observed anything).
+    pub fn token(&self) -> u64 {
+        self.token
+    }
+
+    /// Stores the game's snapshot, observed as `observation` at `frame`. `json`
+    /// must be one JSON object of at most [`MAX_SNAPSHOT_BYTES`]. Returns the new
+    /// sequence number.
     pub fn publish(
         &mut self,
         protocol: i64,
         json: &[u8],
         frame: u64,
-        battle_id: Option<i64>,
-        menu: Option<String>,
+        observation: Observation,
         now: Instant,
     ) -> Result<u64, Refusal> {
         if protocol != i64::from(PROTOCOL) {
             return Err(Refusal::Protocol);
         }
-        // The parse runs before the lock is taken by the caller (`shared`), so
-        // a 256 KiB object never holds up a pick.
-        let counts = parse_counts(json)?;
+        // The parse runs before the lock is taken by the caller (`shared`), so a
+        // 256 KiB object never holds up a pick.
+        let observation = observation.normalized();
+        let counts = parse_counts(json, observation.battler)?;
+        self.observe(observation.clone(), frame);
+        self.counts = counts;
         self.seq += 1;
-        self.game_frame = self.game_frame.max(frame);
         self.snapshot = Some(Snapshot {
             seq: self.seq,
+            token: self.token,
             frame,
-            battle_id,
-            menu,
+            observation,
             json: json.to_vec(),
-            counts,
             at: now,
         });
         Ok(self.seq)
     }
 
-    /// The newest snapshot, if it is newer than `after` (a sequence number the
-    /// reader already has). `None` when there is no snapshot or none newer.
-    pub fn newer_than(&self, after: u64) -> Option<&Snapshot> {
-        self.snapshot.as_ref().filter(|s| s.seq > after)
-    }
-
-    /// The newest snapshot, whatever its sequence.
+    /// The newest snapshot, whatever its sequence. Its token is the menu
+    /// incarnation it was published under: compare it with [`Channel::token`].
     pub fn latest(&self) -> Option<&Snapshot> {
         self.snapshot.as_ref()
     }
 
-    /// Accepts a pick the panel made in the battle and menu it was shown
-    /// (`expect_battle`, `expect_menu`, both from the snapshot the panel read).
-    /// A later pick replaces an earlier one that is still pending.
-    pub fn submit(
-        &mut self,
-        action: Action,
-        expect_battle: i64,
-        expect_menu: Option<&str>,
-        now: Instant,
-    ) -> Result<(), Refusal> {
+    /// Accepts a pick the panel made in the menu incarnation it names. The pick
+    /// is refused unless its token is the current one and its battle, battler and
+    /// menu are the current observation's. A later accepted pick replaces an
+    /// earlier pending one.
+    pub fn submit(&mut self, pick: &Pick, now: Instant) -> Result<(), Refusal> {
         let snapshot = self.snapshot.as_ref().ok_or(Refusal::NoSnapshot)?;
         if now.saturating_duration_since(snapshot.at) > SNAPSHOT_FRESH {
             return Err(Refusal::Stale);
         }
-        let battle_id = snapshot.battle_id.ok_or(Refusal::NoBattle)?;
-        if battle_id != expect_battle {
+        if pick.token != self.token {
+            return Err(Refusal::IncarnationChanged);
+        }
+        let current = self.current.as_ref().ok_or(Refusal::NoBattle)?;
+        let battle_id = current.battle_id.ok_or(Refusal::NoBattle)?;
+        if battle_id != pick.battle_id {
             return Err(Refusal::BattleChanged);
         }
-        if snapshot.menu.as_deref() != expect_menu {
+        if current.menu.as_deref() != Some(pick.menu.as_str()) {
             return Err(Refusal::MenuChanged);
         }
-        let menu = snapshot.menu.as_deref().ok_or(Refusal::WrongMenu)?;
-        if !action.kind.accepts_menu(menu) {
+        if current.battler != pick.battler {
+            return Err(Refusal::BattlerChanged);
+        }
+        let menu = pick.menu.as_str();
+        if !pick.action.kind.accepts_menu(menu) {
             return Err(Refusal::WrongMenu);
         }
-        if !action.kind.index_range().contains(&action.index) {
+        if !pick.action.kind.index_range().contains(&pick.action.index) {
             return Err(Refusal::BadIndex);
         }
-        let limit = match action.kind {
-            Kind::Fight => snapshot.counts.moves,
-            Kind::Switch => snapshot.counts.party,
+        let limit = match pick.action.kind {
+            Kind::Fight => self.counts.moves,
+            Kind::Switch => self.counts.party,
             Kind::Action | Kind::Back => None,
         };
-        if limit.is_some_and(|count| action.index as usize >= count) {
+        if let Some(count) = limit {
+            if pick.action.index as usize >= count {
+                return Err(Refusal::BadIndex);
+            }
+        } else if matches!(pick.action.kind, Kind::Fight | Kind::Switch) {
+            // The snapshot does not say how many there are: refuse, do not guess.
             return Err(Refusal::BadIndex);
         }
         self.pending = Some(Pending {
-            action,
-            battle_id,
+            action: pick.action,
+            token: self.token,
             since_frame: self.game_frame,
         });
         Ok(())
     }
 
-    /// Called by the game each frame, on its own thread, with its frame counter,
-    /// its battle's id and its menu (`None` between menus). Returns the pick if
-    /// it is still good, and forgets it either way once it is used or refused.
-    ///
-    /// A pick is dropped when the battle is not the one it was made for, when it
-    /// is older than [`ACTION_TTL_FRAMES`], or when the menu now is one it does
-    /// not answer. Between menus (`None`) it waits, up to its TTL.
-    pub fn take(
-        &mut self,
-        frame: u64,
-        battle_id: Option<i64>,
-        menu: Option<&str>,
-    ) -> Option<Action> {
-        self.game_frame = self.game_frame.max(frame);
+    /// Called by the game each frame, on its own thread, with its observation.
+    /// Returns the pending pick if it still belongs to the current incarnation and
+    /// has not expired; a pick is forgotten once it is returned, or once it is found
+    /// stale.
+    pub fn take(&mut self, frame: u64, observation: Observation) -> Option<Action> {
+        self.observe(observation.normalized(), frame);
         let pending = self.pending?;
-        if battle_id != Some(pending.battle_id) {
-            self.pending = None;
+        self.pending = None;
+        if pending.token != self.token {
             return None;
         }
-        if frame.saturating_sub(pending.since_frame) > ACTION_TTL_FRAMES {
-            self.pending = None;
+        if self.game_frame.saturating_sub(pending.since_frame) > ACTION_TTL_FRAMES {
             return None;
         }
-        match menu {
-            None => None,
-            Some(menu) if pending.action.kind.accepts_menu(menu) => {
-                self.pending = None;
-                Some(pending.action)
-            }
-            Some(_) => {
-                self.pending = None;
-                None
-            }
-        }
+        let menu = self.current.as_ref().and_then(|o| o.menu.as_deref())?;
+        pending
+            .action
+            .kind
+            .accepts_menu(menu)
+            .then_some(pending.action)
     }
 
     /// Forgets the snapshot and any pick: a new run must inherit neither. The
-    /// sequence keeps counting, so a reader's last sequence stays valid.
+    /// sequence and the token keep counting, so an old token is never valid again.
     pub fn clear(&mut self) {
         self.snapshot = None;
         self.pending = None;
+        self.current = None;
+        self.counts = Counts::default();
         self.game_frame = 0;
+    }
+
+    /// Records the game's observation: a change of it is a new incarnation, and a
+    /// pending pick of another incarnation is dropped.
+    fn observe(&mut self, observation: Observation, frame: u64) {
+        self.game_frame = self.game_frame.max(frame);
+        if self.current.as_ref() != Some(&observation) {
+            self.token += 1;
+            self.current = Some(observation);
+            self.counts = Counts::default();
+        }
+        if self.pending.is_some_and(|p| p.token != self.token) {
+            self.pending = None;
+        }
     }
 }
 
@@ -349,9 +423,10 @@ pub fn shared() -> std::sync::MutexGuard<'static, Channel> {
 }
 
 /// Checks a snapshot's JSON and reads the two counts picks are checked against:
-/// the party's size and the active battler's moves (the battler the fight menu
-/// is for, `menuBattler`). Anything not a JSON object is refused.
-fn parse_counts(json: &[u8]) -> Result<Counts, Refusal> {
+/// the party's size and the moves of the battler the menu is for (`battler`, the
+/// battle's index, the `index` of an entry in `battle.player`). Anything that is
+/// not a JSON object is refused.
+fn parse_counts(json: &[u8], battler: Option<i64>) -> Result<Counts, Refusal> {
     if json.is_empty() {
         return Err(Refusal::Empty);
     }
@@ -365,10 +440,9 @@ fn parse_counts(json: &[u8]) -> Result<Counts, Refusal> {
         .get("party")
         .and_then(serde_json::Value::as_array)
         .map(Vec::len);
-    let battle = object.get("battle").and_then(serde_json::Value::as_object);
-    let moves = battle.and_then(|battle| {
-        let wanted = battle.get("menuBattler")?.as_i64()?;
-        battle
+    let moves = battler.and_then(|wanted| {
+        object
+            .get("battle")?
             .get("player")?
             .as_array()?
             .iter()

@@ -13,7 +13,7 @@ cargo build -p susanoo-app --lib --quiet
 LIB="$ROOT/target/debug/libsusanoo.so"
 
 # The header and the exported symbols must agree.
-for symbol in susanoo_companion_protocol susanoo_companion_read susanoo_companion_context susanoo_companion_submit susanoo_companion_game_publish susanoo_companion_game_take; do
+for symbol in susanoo_companion_protocol susanoo_companion_read susanoo_companion_submit; do
   nm -D --defined-only "$LIB" | grep -q " T $symbol\$" || { echo "missing export: $symbol" >&2; exit 1; }
 done
 
