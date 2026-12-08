@@ -5,6 +5,21 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0 a minor version may break
 anything.
 
+## [0.1.1]
+
+### Added
+
+- Every release now carries the engine on its own, for apps that embed it:
+  `susanoo-engine-<version>-android.zip` (the native libraries for arm64-v8a
+  and x86_64, the SoundFont, the Kotlin JNI bridge and a README on wiring them
+  in) and `susanoo-engine-<version>-symbols.zip` (the same libraries with their
+  symbols, for crash logs). The interface is not stable before 1.0.
+
+### Changed
+
+- A plain version tag is published as a full release; only a tag with a suffix
+  (such as `v0.2.0-beta.1`) is a pre-release.
+
 ## [0.1.0] — first public release
 
 The first public state of the tree. Development before it happened in a private
@@ -38,4 +53,5 @@ repository; that history is not published (see `docs/history.md`).
 - Android only; there is no desktop application.
 - See *Status* in `README.md`.
 
+[0.1.1]: https://github.com/urioTV/susanoo/releases/tag/v0.1.1
 [0.1.0]: https://github.com/urioTV/susanoo/releases/tag/v0.1.0

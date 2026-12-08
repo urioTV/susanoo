@@ -11,7 +11,7 @@ handhelds.
 [![CI](https://github.com/urioTV/susanoo/actions/workflows/ci.yml/badge.svg)](https://github.com/urioTV/susanoo/actions/workflows/ci.yml)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platform: Android 9+](https://img.shields.io/badge/platform-Android%209%2B-3ddc84.svg)
-![Status: 0.1.0, pre-release](https://img.shields.io/badge/status-0.1.0%20pre--release-orange.svg)
+![Status: 0.1.1, pre-release](https://img.shields.io/badge/status-0.1.1%20pre--release-orange.svg)
 
 <img src="docs/screenshots/library.png" alt="The library: a shelf of game cases with the focused game's cover blurred behind it" width="820">
 
@@ -65,10 +65,10 @@ back.
 
 ## Status
 
-Susanoo **0.1.0** is the first public release. It is a pre-release: the engine
+Susanoo **0.1** is the first public release series. It is a pre-release: the engine
 runs real games (Infinite Fusion is the reference game: title, loading a save,
-the overworld and battles), but there is no store listing, no signed release build, and no
-promise of compatibility beyond what is tested. Known gaps:
+the overworld and battles), but there is no store listing and no promise of
+compatibility beyond what is tested. Known gaps:
 
 - **Android only** (Android 9+, arm64-v8a and x86_64). There is no desktop app.
 - The test games cover RGSS1 and RGSS3; RGSS2 (VX) runs on the same engine but
@@ -82,7 +82,8 @@ promise of compatibility beyond what is tested. Known gaps:
 
 ## Getting started
 
-Susanoo is built from source; there is no download yet.
+**Download** the APK from the [latest release](https://github.com/urioTV/susanoo/releases/latest)
+and open it on the device. To build it yourself:
 
 ```sh
 git clone https://github.com/urioTV/susanoo && cd susanoo
@@ -135,6 +136,7 @@ was checked against the code, logs and test runs on real hardware.
 | [docs/renderer.md](docs/renderer.md) | the wgpu renderer and its Vulkan / OpenGL ES backends |
 | [docs/gamepad.md](docs/gamepad.md) · [docs/shortcuts.md](docs/shortcuts.md) | the on-screen pad and per-game shortcuts |
 | [docs/milestones.md](docs/milestones.md) | what was verified, and when |
+| [engine/PACKAGE.md](engine/PACKAGE.md) | the engine on its own (attached to every release), for apps that embed it |
 | [docs/history.md](docs/history.md) | how the project got here |
 
 ## Contributing

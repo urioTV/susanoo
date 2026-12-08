@@ -32,6 +32,8 @@
 #                   SUSANOO_RELEASE_KEYSTORE (+ _STORE_PASSWORD, _KEY_ALIAS,
 #                   _KEY_PASSWORD). The CI release job is the one user.
 #   VERSION_NAME, VERSION_CODE   override the app's version (CI passes the tag)
+#   SYMBOLS_DIR     keep a copy of every native library before stripping, as
+#                   SYMBOLS_DIR/<abi>/*.so
 #
 # Diagnostics are part of the contract: every prerequisite is printed with its
 # version, and a missing one fails with the command that provides it — never a
@@ -161,6 +163,11 @@ for tool in "$READELF" "$NM"; do [ -x "$tool" ] || fail "missing NDK tool: $tool
 
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)
+# With SYMBOLS_DIR the engine keeps its symbols and line tables (the release
+# profile strips them); the copy packed into the APK is stripped below either way.
+if [ -n "${SYMBOLS_DIR:-}" ]; then
+  export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+fi
 
 for abi in $ABIS; do
   triple="$(rust_triple "$abi")"
@@ -217,6 +224,12 @@ for abi in $ABIS; do
   done
   if [ "$STRIP" != 0 ]; then
     chmod u+w "$dest"/*.so
+    # The libraries with their symbols, for resolving crash addresses
+    # (android/package-engine.sh ships them beside the release).
+    if [ -n "${SYMBOLS_DIR:-}" ]; then
+      mkdir -p "$SYMBOLS_DIR/$abi"
+      cp "$dest"/*.so "$SYMBOLS_DIR/$abi/"
+    fi
     "$STRIPPER" --strip-unneeded "$dest"/*.so
   fi
   # The JNI entry points are what make this APK the engine's APK and not the

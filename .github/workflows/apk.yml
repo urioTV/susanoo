@@ -12,7 +12,9 @@ name: APK
 #       v0.2.0-beta.1, is published as a pre-release)
 #
 # Both ABIs (arm64-v8a for devices, x86_64 for emulators and Chromebooks) are
-# packed into one APK.
+# packed into one APK. Beside it go the engine on its own
+# (susanoo-engine-<version>-android.zip, see engine/PACKAGE.md) and its
+# unstripped libraries (susanoo-engine-<version>-symbols.zip).
 
 on:
   push:
@@ -121,12 +123,13 @@ jobs:
             [ -f "runtime/ruby-android/install/$abi/lib/libruby.so" ] ||
               ABI=$abi nix develop .#default -c ./runtime/ruby-android/build.sh all
           done
-          nix develop .#default -c ./android/compose/build-apk.sh
-          out="susanoo-${VERSION_NAME//+/-}.apk"
-          mv android/compose/out/susanoo-compose.apk "$out"
-          sha256sum "$out" >SHA256SUMS
-          cat SHA256SUMS
-          echo "APK=$out" >>"$GITHUB_ENV"
+          SYMBOLS_DIR="$RUNNER_TEMP/symbols" nix develop .#default -c ./android/compose/build-apk.sh
+          version="${VERSION_NAME//+/-}"
+          mkdir -p dist
+          mv android/compose/out/susanoo-compose.apk "dist/susanoo-$version.apk"
+          # The engine on its own, for apps that embed it (engine/PACKAGE.md).
+          ./android/package-engine.sh "$version" "$RUNNER_TEMP/symbols" dist
+          (cd dist && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
 
       - name: Remove the release key
         if: always()
@@ -135,9 +138,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: susanoo-${{ steps.version.outputs.signing }}
-          path: |
-            ${{ env.APK }}
-            SHA256SUMS
+          path: dist/*
           retention-days: 30
           if-no-files-found: error
 
@@ -171,8 +172,15 @@ jobs:
             echo
             echo "### Install"
             echo
-            echo "Download \`$(cd dist && ls -- *.apk)\` below and open it on an Android 9+ device"
+            echo "Download \`$(cd dist && ls -- susanoo-[0-9]*.apk)\` below and open it on an Android 9+ device"
             echo "(arm64-v8a or x86_64). Check it against \`SHA256SUMS\`."
+            echo
+            echo "### The engine on its own"
+            echo
+            echo "For apps that embed Susanoo: \`susanoo-engine-$VERSION-android.zip\` holds the native"
+            echo "libraries for both ABIs, the SoundFont, the Kotlin JNI bridge and a README on wiring"
+            echo "them in; \`susanoo-engine-$VERSION-symbols.zip\` holds the same libraries unstripped,"
+            echo "for crash logs. Not a stable API before 1.0."
           } >>notes.md
           cat notes.md
 

@@ -25,7 +25,7 @@ android {
         // The same numbers android/build-apk.sh packs, so an install of one
         // updates the other in place instead of being refused as a downgrade.
         versionCode = (project.findProperty("susanoo.versionCode") as String? ?: "1001").toInt()
-        versionName = project.findProperty("susanoo.versionName") as String? ?: "0.1.0"
+        versionName = project.findProperty("susanoo.versionName") as String? ?: "0.1.1"
         // The ABIs android/build-apk.sh packs by default; the engine is not
         // built for 32-bit ARM or x86.
         ndk {
