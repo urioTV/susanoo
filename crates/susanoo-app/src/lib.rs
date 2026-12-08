@@ -54,7 +54,6 @@ pub mod movie_player;
 pub mod movies;
 pub mod pad_source;
 pub mod pause;
-pub mod quicksave;
 pub mod regions;
 pub mod render;
 pub mod render_frame;
