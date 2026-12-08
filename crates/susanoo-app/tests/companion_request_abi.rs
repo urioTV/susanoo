@@ -12,8 +12,8 @@
 use std::time::Instant;
 
 use susanoo::companion::abi::{
-    BAD_ARGUMENT, BAD_CODE, PANIC, REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY, REQUEST_NO_GAME,
-    REQUEST_PENDING, REQUEST_SAVE, REQUEST_UNKNOWN, susanoo_companion_protocol,
+    BAD_ARGUMENT, BAD_CODE, PANIC, REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY,
+    REQUEST_NO_GAME, REQUEST_PENDING, REQUEST_SAVE, REQUEST_UNKNOWN, susanoo_companion_protocol,
     susanoo_companion_request, susanoo_companion_request_result,
 };
 use susanoo::companion::channel;
@@ -44,7 +44,10 @@ fn the_c_abi_queues_one_request_and_reports_the_games_answer() {
         (-40, -41, -42)
     );
     assert_eq!((REQUEST_PENDING, REQUEST_ANSWERED), (1, 0));
-    assert_eq!((OK, NOT_NOW, UNSUPPORTED, FAILED, EXPIRED), (0, -1, -2, -3, -4));
+    assert_eq!(
+        (OK, NOT_NOW, UNSUPPORTED, FAILED, EXPIRED),
+        (0, -1, -2, -3, -4)
+    );
 
     // Arguments are refused before anything is queued or written.
     // SAFETY: a null id is what this checks; it is refused before any write.

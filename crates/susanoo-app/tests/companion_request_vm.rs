@@ -4,13 +4,13 @@
 //!
 //! One VM per process, so this file holds one test (as `companion_channel_vm.rs`).
 
+use susanoo::companion;
 use susanoo::companion::abi::{
     REQUEST_ACCEPTED, REQUEST_ANSWERED, REQUEST_BUSY, REQUEST_NO_GAME, REQUEST_PENDING,
     REQUEST_SAVE, REQUEST_UNKNOWN, susanoo_companion_request, susanoo_companion_request_result,
 };
 use susanoo::companion::request::{OK, UNSUPPORTED};
 use susanoo_ruby::vm::{Options, Vm};
-use susanoo::companion;
 
 /// A stand-in for the app's preload: it defines a probe and nothing else, so the
 /// test drives the channel's own calls in the order a real preload would call
@@ -121,11 +121,12 @@ fn the_preload_takes_a_request_and_answers_it_with_the_games_code() {
         ))
         .expect("take");
     assert_eq!(taken, "yes", "the Ruby side took the id the host queued");
-    assert!(ruby
-        .eval::<bool>(&format!(
+    assert!(
+        ruby.eval::<bool>(&format!(
             "SusanooCompanionChannel.answer_request({next}, 0)"
         ))
-        .expect("answer"));
+        .expect("answer")
+    );
     assert_eq!(request_result(next), (REQUEST_ANSWERED, OK));
 
     // A new run: the preload has to register a taker again, and the last run's id

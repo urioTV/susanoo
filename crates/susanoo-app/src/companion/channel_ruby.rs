@@ -116,9 +116,13 @@ fn take_request(ruby: &Ruby) -> Result<Value, Error> {
 /// `answer_request(id, code)`: the game's answer for the request `id`. `true` when
 /// it was the latest request and had no answer yet; `false` for a stale id, one
 /// already answered or expired, and for a code only the core may give (-4 and
-/// anything outside 0, -1, -2, -3). Never raises.
-fn answer_request(id: i64, code: i64) -> bool {
-    let (Ok(id), Ok(code)) = (u64::try_from(id), i32::try_from(code)) else {
+/// anything outside 0, -1, -2, -3). Never raises: a non-Integer argument is a
+/// refusal, not an exception.
+fn answer_request(id: Value, code: Value) -> bool {
+    let (Some(id), Some(code)) = (
+        integer(id).and_then(|n| u64::try_from(n).ok()),
+        integer(code).and_then(|n| i32::try_from(n).ok()),
+    ) else {
         return false;
     };
     channel::shared().answer_request(id, code, std::time::Instant::now())
@@ -153,7 +157,13 @@ fn optional_integer(value: Value) -> Result<Option<i64>, Error> {
     if value.is_nil() {
         return Ok(None);
     }
-    Ok(<i64 as magnus::TryConvert>::try_convert(value).ok())
+    Ok(integer(value))
+}
+
+/// An Integer, or `None` for anything else (never a raise: the game is never
+/// raised at from here).
+fn integer(value: Value) -> Option<i64> {
+    <i64 as magnus::TryConvert>::try_convert(value).ok()
 }
 
 /// nil, or a String read as UTF-8 (an unreadable one is nil).
