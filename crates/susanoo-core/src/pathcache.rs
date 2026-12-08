@@ -349,9 +349,16 @@ pub fn list_profiled(
     let started = Instant::now();
     let print = fingerprint(&root, &entries)?;
     timings.fingerprint_after_walk = started.elapsed();
-    let started = Instant::now();
-    let _ = write_cache(&cache, print, &entries);
-    timings.write = started.elapsed();
+    // A game folder always holds a file (its Game.ini at least). A walk with no
+    // file is a folder the process may not list yet — Android's shared storage
+    // shows the folders but none of their files before the app holds its
+    // storage permission — so it is not cached: such a cache would hide every
+    // file until a folder changed.
+    if entries.iter().any(|entry| !is_dir(entry)) {
+        let started = Instant::now();
+        let _ = write_cache(&cache, print, &entries);
+        timings.write = started.elapsed();
+    }
 
     Ok(Listing {
         entries,
@@ -412,6 +419,11 @@ fn read_cache(cache: &Path, root: &Path, timings: &mut ListTimings) -> Option<Ve
     let parsed = parse_cache(&body.ok()?);
     timings.decode = started.elapsed();
     let (stored, entries) = parsed?;
+    // A listing without files is never kept (see `list_profiled`); one written
+    // by an older build is not trusted either.
+    if !entries.iter().any(|entry| !is_dir(entry)) {
+        return None;
+    }
     let started = Instant::now();
     let current = fingerprint(root, &entries);
     timings.validate = started.elapsed();
@@ -821,6 +833,38 @@ mod tests {
         let rebuilt = list(&game, &cache).unwrap();
         assert!(rebuilt.fresh);
         assert_eq!(rebuilt.entries, fresh.entries);
+
+        fs::remove_dir_all(&game).unwrap();
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_listing_without_files_is_never_cached_nor_trusted() {
+        // A folder the process cannot list yet (Android's shared storage before
+        // the storage permission) walks as empty; caching that would hide every
+        // file once the folder becomes readable.
+        let game = temp_dir("empty-game");
+        let cache = temp_dir("empty-cache");
+        fs::create_dir(game.join("Data")).unwrap();
+        let first = list(&game, &cache).unwrap();
+        assert!(first.fresh);
+        assert_eq!(first.entries, vec![b"Data/".to_vec()]);
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+
+        // A cache of nothing written by an older build is rebuilt.
+        let root = game.canonicalize().unwrap();
+        let folders = vec![b"Data/".to_vec()];
+        let print = fingerprint(&root, &folders).unwrap();
+        write_cache(&cache.join(cache_name(&root)), print, &folders).unwrap();
+        let trusted = list(&game, &cache).unwrap();
+        assert!(trusted.fresh, "a cached empty listing is walked again");
+        fs::write(game.join("Game.ini"), b"[Game]\n").unwrap();
+        let listed = list(&game, &cache).unwrap();
+        assert!(listed.fresh);
+        assert_eq!(
+            listed.entries,
+            vec![b"Data/".to_vec(), b"Game.ini".to_vec()]
+        );
 
         fs::remove_dir_all(&game).unwrap();
         fs::remove_dir_all(&cache).unwrap();
