@@ -386,9 +386,25 @@ methods of `binding-mri.cpp` call. Both go away with `binding-mri.cpp`
 
 **Two things this wave had to reproduce exactly**, because a game can see them:
 `FileInt` writes through the engine's own file system while `load_data` reads
-through the VFS, so `save_data` followed by `load_data` of the same path still
-raises `Errno::ENOENT`; and `Win32API` raises the dynamic loader's own text for
-a missing library and a missing symbol, not a message of its own.
+through the VFS, so `save_data` followed by `load_data` of an absolute path
+still raises `Errno::ENOENT` (a *save name* — one bare component with an RPG
+Maker save extension — is the save overlay's, below); and `Win32API` raises the
+dynamic loader's own text for a missing library and a missing symbol, not a
+message of its own.
+
+**The save overlay** (later, `docs/saves.md`). The stock RGSS save screens open
+their saves with Ruby's own `File.open`/`Dir.glob` and a bare name
+(`Save1.rxdata`), which resolve against the working directory — the game's
+folder, where Susanoo must write nothing. `filesystem.rs` therefore keeps
+Ruby's `File.open`/`File.new`/`exist?`/`file?`/`mtime`/`delete`/`binread`,
+`FileTest.exist?`/`file?` and `Dir.glob` under `__susanoo_*` aliases and defines
+wrappers that map those names to `System.data_directory` (the per-game save
+directory the host already names) and forward everything else — arguments,
+keyword hash and block — to Ruby's own method. `Kernel.save_data`/`load_data`
+do the same for the RGSS save API. Reads only add the save root as a place a
+name can come from, so packaged data and saves from earlier versions still load
+and are never moved. `docs/saves.md` lists the names, the covered calls, the
+refused roots and every gap.
 
 **What a game can see differently.** Nothing in the surface dump. Outside it:
 `Win32API`'s state lives in the object's typed data, so the C++'s `_func`,
@@ -402,9 +418,11 @@ and a `P` export that returns NULL gives `nil` where the C++ passed NULL to
 
 **How to verify one.** `cargo nextest run -p susanoo-ruby`: `tests/wave7.rs`
 runs `FileInt`, `load_data`/`save_data`, `Marshal.load` and `Win32API` in a real
-VM. `Win32API` calls `strlen` and `strcmp` in `libc.so.6` through `dlopen`, and
-checks both arity messages and both loader messages. Then
-`tests/rbsurface/check.sh` (1035 lines) and the emulator goldens (Lead).
+VM, and `tests/save_routing.rs` runs the save overlay against a temporary game
+folder and save root (`docs/saves.md`). `Win32API` calls `strlen` and `strcmp`
+in `libc.so.6` through `dlopen`, and checks both arity messages and both loader
+messages. Then `tests/rbsurface/check.sh` (1035 lines) and the emulator goldens
+(Lead).
 
 ### Wave 8 — the engine's own modules
 

@@ -1443,6 +1443,21 @@ generated test game asserts exactly this: it writes `Game.rxdata`, `File A.rxdat
 any of them appears in the game folder, and leaves them behind so the launcher
 has something to count.
 
+### Stock RPG Maker XP/VX/VX Ace
+
+The stock save screens do not use `System.data_directory`: they open a bare name
+in the game's working directory (`Save1.rxdata` with `File.open(name, "wb")` and
+`Marshal.dump`, `Save2.rvdata`, `Save3.rvdata2`) and ask
+`Dir.glob('Save*.rxdata')`/`Dir.glob('Save*.rvdata2')` whether a save exists (the
+title screen's "Continue"). The engine's save overlay points exactly those names
+at the game's per-game directory, so saving, loading, the slot windows'
+`FileTest.exist?`/`File.mtime` and the title's glob all see the same files
+there, and nothing is written into the game folder. A save an earlier version
+left in the game folder still loads (nothing is moved or deleted from it), and
+the next save of that slot lands in the game's directory. Names with a folder,
+other extensions and absolute paths are untouched, so packaged data keeps
+loading from the game; `docs/saves.md` lists the covered calls and the gaps.
+
 Save counts in the launcher therefore differ by location:
 
 - in the game's save directory every `*.rxdata`, `*.rvdata` and `*.rvdata2` is a
