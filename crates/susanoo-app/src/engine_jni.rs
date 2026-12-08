@@ -6,7 +6,7 @@
 //!
 //! * `EngineBridge.nativeCreate` binds the process to Android — `ndk_context` (the
 //!   bundled SoundFont asset), `$HOME`/`$XDG_DATA_HOME` (the same saves and
-//!   settings the launcher uses), `libruby.so` — and answers a session handle.
+//!   settings the launcher uses) — and answers a session handle.
 //! * the start prepares the launch (`susanoo_core::engine::prepare`: the game's
 //!   own `saves/<name>-<hash>` directory and a `susanoo-engine.json` in the
 //!   app's `runs/`), then runs the engine's own start-up and event loop on a
@@ -1020,9 +1020,8 @@ mod binding {
     ///
     /// This is what makes the rest of the host work in a process no
     /// `android-activity` entry has initialised: `ndk_context` (the bundled
-    /// SoundFont asset), `$HOME`/`$XDG_DATA_HOME` (the same saves and settings
-    /// as the launcher) and `libruby.so` (loaded before the VM starts, as the
-    /// window's loop did).
+    /// SoundFont asset) and `$HOME`/`$XDG_DATA_HOME` (the same saves and settings
+    /// as the launcher).
     fn bind_context(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<()> {
         if CONTEXT
             .lock()
@@ -1070,27 +1069,6 @@ mod binding {
                 .l()?;
             java_string(env, path)?
         };
-        let library_dir = {
-            let info = env
-                .call_method(
-                    &application,
-                    JNIString::new("getApplicationInfo"),
-                    jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
-                    &[],
-                )?
-                .l()?;
-            let field = env.get_field(
-                &info,
-                JNIString::new("nativeLibraryDir"),
-                jni::jni_sig!("Ljava/lang/String;"),
-            )?;
-            let path = field.l()?;
-            if path.is_null() {
-                String::new()
-            } else {
-                java_string(env, path)?
-            }
-        };
 
         // `ndk_context` must be initialised exactly once; a process the
         // window's loop already took leaves it alone.
@@ -1108,12 +1086,7 @@ mod binding {
         *CONTEXT.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(global);
 
         crate::host::prepare_android_storage_in(Path::new(&files_dir));
-        if !library_dir.is_empty() {
-            crate::host::prepare_android_libraries_in(Path::new(&library_dir));
-        }
-        crate::host::log(&format!(
-            "engine: bound to the app ({files_dir}; libraries {library_dir})"
-        ));
+        crate::host::log(&format!("engine: bound to the app ({files_dir})"));
         Ok(())
     }
 

@@ -1261,8 +1261,8 @@ The application is built by `android/dev/install.sh` ->
 Ruby for the target ABI (the mkxp-z fork, `runtime/ruby-android/build.sh`,
 built when missing), builds `libsusanoo.so` with `cargo ndk` for each ABI
 passing the target's own `RBCONFIG_target_os` read from that target's
-`rbconfig.rb`, stages `libsusanoo.so`, `libruby.so`, `libc++_shared.so` and
-the SoundFont, and lets Gradle package and sign the APK. There is no
+`rbconfig.rb`, links Ruby statically, stages `libsusanoo.so` and the SoundFont,
+and lets Gradle package and sign the APK. There is no
 `aapt2`/`javac`/`d8` step of ours: the Compose launcher and the engine host
 are Kotlin, and the retired NativeActivity shell is gone.
 
@@ -1285,9 +1285,9 @@ distribution and do not replace a device's installed key.
 The APK carries the bundled General MIDI bank (~31 MB), taken from
 `$SUSANOO_SOUNDFONT` (the devshell sets it from nixpkgs, `soundfont-generaluser-gs`),
 because MIDI would otherwise be silent. It also carries `libsusanoo.so`
-(engine and JNI session) and `libruby.so`; the build script refuses an APK
-without them or without the `EngineBridge` JNI symbol, so a build can never
-quietly fall back to an engine-less shell.
+(engine, JNI session and embedded Ruby). The build checks that the library
+exports the `EngineBridge` JNI symbols and links only public Android system
+libraries. The release engine archive uses the same binary per ABI.
 
 Each ABI keeps its own Ruby install and build directory
 (`runtime/ruby-android/install/<abi>`, `runtime/ruby-android/build-<abi>`).
@@ -1508,7 +1508,7 @@ entry point is panic-safe, and each may be called from any thread.
 
 | Call | Meaning |
 |---|---|
-| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context (the bundled SoundFont asset and `getFilesDir` then work), sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, `dlopen`s `libruby.so` from `ApplicationInfo.nativeLibraryDir`, and answers a session handle (`0` on failure). |
+| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context (the bundled SoundFont asset and `getFilesDir` then work), sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, and answers a session handle (`0` on failure). Ruby is already linked into the library. |
 | `nativeStart(handle, gameDir, title): Int` | Prepares the launcher's own `GameLaunch` (`runs/<id>/susanoo-engine.json`, `saves/<name>-<hash>`) and starts the engine on the `engine-jni` thread. `0` accepted, `-1` bad handle, `-2` this session already started, `-3` the engine already ran in this process, `-4` preparation failed (pollable). |
 | `nativeStop` / `nativeDestroy` | Ask the engine to quit (async) / end the session (quits first if needed; safe twice). |
 | `nativePause` / `nativeResume` | Balanced lifecycle halt: one foreground event per background event. |
@@ -1608,7 +1608,7 @@ from the code:
 | Symptom | Cause |
 |---|---|
 | `dlopen failed: library "libsusanoo.so" not found` | the manifest's `android.app.lib_name` and the packed library disagree |
-| `cannot locate symbol rb_mKernel` | `libruby.so` was not loaded before the VM starts (`host.rs`) |
+| Missing Ruby symbols during Android linking | Rebuild the target Ruby archive with `ABI=<abi> ./runtime/ruby-android/build.sh all` in the Android devshell. |
 | `android: a JNI call failed` | `MainActivity` was not reachable through the app's class loader (`ndk_context`) |
 | `No script file has been specified` | storage permission, or the wrong game folder |
 | `audio: no audio output device` | cpal found no AAudio device; the game runs silently |

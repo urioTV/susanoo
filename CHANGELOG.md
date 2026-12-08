@@ -5,6 +5,13 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0 a minor version may break
 anything.
 
+## [Unreleased]
+
+### Changed
+
+- The Android engine now embeds Ruby in `libsusanoo.so`. Host apps ship one
+  engine library per ABI instead of packaging a separate `libruby.so`.
+
 ## [0.1.1]
 
 ### Added

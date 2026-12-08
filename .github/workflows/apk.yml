@@ -131,7 +131,7 @@ jobs:
           [ -x runtime/ruby-host/install/bin/ruby ] ||
             nix develop .#engine -c ./runtime/ruby-host/build.sh all
           for abi in arm64-v8a x86_64; do
-            [ -f "runtime/ruby-android/install/$abi/lib/libruby.so" ] ||
+            [ -f "runtime/ruby-android/install/$abi/lib/libruby-static.a" ] ||
               ABI=$abi nix develop .#default -c ./runtime/ruby-android/build.sh all
           done
           if [[ "$SIGNING" == release ]]; then
@@ -194,9 +194,9 @@ jobs:
             echo "### The engine on its own"
             echo
             echo "For apps that embed Susanoo: \`susanoo-engine-$VERSION-android.zip\` holds the native"
-            echo "libraries for both ABIs, the SoundFont, the Kotlin JNI bridge and a README on wiring"
-            echo "them in; \`susanoo-engine-$VERSION-symbols.zip\` holds the same libraries unstripped,"
-            echo "for crash logs. Not a stable API before 1.0."
+            echo "engine for both ABIs (one library per ABI with built-in Ruby), the SoundFont, the"
+            echo "Kotlin JNI bridge and integration notes. For crash logs, use the unstripped libraries"
+            echo "in \`susanoo-engine-$VERSION-symbols.zip\`. Not a stable API before 1.0."
           } >>notes.md
           cat notes.md
 

@@ -17,7 +17,7 @@ engine, no `libmkxp-z.so`, no `dlopen` and no C ABI.
 | On-screen pad, Extra Keys bar, per-game shortcut editor | `android/compose/app/src/main/kotlin/dev/susanoo/app/controls/` | Kotlin model and Compose screens; `GameActivity` routes their input through `GameControls` |
 | Second screen (`Presentation`) | `android/compose/app/src/main/kotlin/dev/susanoo/app/display/` | Shared pixel theme; launcher and boot backdrop, then `GamePanelControls` with shared input, the optional pad and the game's own data (party, bag, dex, money, badges, map) |
 | The engine library: `libsusanoo.so` | `crates/susanoo-app` (JNI session in `engine_jni.rs`, presenting into `main_surface.rs`) and the crates below | Rust, loaded by `GameActivity` through `EngineBridge` |
-| Ruby | `runtime/ruby-android` (CRuby fork, cross-built per ABI), `libruby.so` | the only other native library |
+| Ruby | `runtime/ruby-android` (CRuby fork, cross-built per ABI) | linked statically into `libsusanoo.so` on Android; the Linux harness uses host Ruby |
 | Fonts | `runtime/fonts` | Liberation Sans and WenQuanYi Micro Hei, bundled (licence notices: see `NOTICE` and `runtime/fonts/README.md`) |
 | Developer harness | `crates/susanoo-app/examples/run_engine.rs`, `tests/runner/`, `tests/rbsurface/` | headless on the host, no window, no display server; **developer-only, not a product** |
 | Other platforms (desktop, iOS, web, …) | — | **not supported**. No desktop application, window toolkit or CLI exists in the tree |
@@ -1494,7 +1494,8 @@ the `dlopen` in `engine.rs` and every `host_*` table. What remains is:
 
 `crates/susanoo-app/src/engine.rs` no longer loads a library: it installs the
 Rust tables, enters the game folder and calls `startup_host::run`. The APK
-packs `libsusanoo.so` and `libruby.so`; nothing else native.
+originally packed `libsusanoo.so` and `libruby.so`; current builds embed Ruby
+in the engine library.
 
 #### Phase C — the rest of the core
 

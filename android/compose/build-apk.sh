@@ -9,12 +9,11 @@
 #
 # This is the regular build entrypoint for the Compose app: Ruby (the mkxp-z
 # fork) for the target ABI, the Rust engine as libsusanoo.so, and Gradle for the
-# Kotlin/Compose shell. The legacy Gradle-free path (android/build-apk.sh,
-# NativeActivity) is untouched and still builds the old APK.
+# Kotlin/Compose shell.
 #
-# What is packed: lib/<abi>/libsusanoo.so (the Rust engine, with the JNI
-# EngineBridge symbols), lib/<abi>/libruby.so and libc++_shared.so, the
-# SoundFont in assets/soundfonts, and the Kotlin/Compose classes. No javac/d8/
+# What is packed for the engine: lib/<abi>/libsusanoo.so (including the
+# Ruby VM and the EngineBridge JNI symbols), the SoundFont in
+# assets/soundfonts, and the Kotlin/Compose classes. No javac/d8/
 # aapt2 step of our own: Gradle packages it.
 #
 # Environment (all read, none guessed):
@@ -38,7 +37,7 @@
 # Diagnostics are part of the contract: every prerequisite is printed with its
 # version, and a missing one fails with the command that provides it — never a
 # silent fall back to the engine-less smoke APK. The packed APK is checked for
-# the engine libraries and the JNI surface symbol before it is handed out.
+# the engine library and the JNI surface symbols before it is handed out.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -117,7 +116,8 @@ ruby_rbconfig() {
 }
 
 for abi in $ABIS; do
-  if [ -z "$(ruby_rbconfig "$abi")" ]; then
+  if [ -z "$(ruby_rbconfig "$abi")" ] ||
+    [ ! -f "$ROOT/runtime/ruby-android/install/$abi/lib/libruby-static.a" ]; then
     [ "$BUILD_RUBY" = 1 ] ||
       fail "no Ruby for $abi: run 'ABI=$abi runtime/ruby-android/build.sh all' (or BUILD_RUBY=1)"
     say "Ruby for $abi missing: ABI=$abi runtime/ruby-android/build.sh all"
@@ -190,47 +190,22 @@ for abi in $ABIS; do
   mkdir -p "$dest"
   cp "$built" "$dest/libsusanoo.so"
 
-  # The engine loads libruby.so first (its symbols are global), so only what
-  # the two needed libraries ask for is packed: DT_NEEDED, transitively.
-  ruby_lib="$ROOT/runtime/ruby-android/install/$abi/lib"
-  ndk_cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so"
-  find_lib() {
-    [ -e "$ruby_lib/$1" ] && {
-      echo "$ruby_lib/$1"
-      return
-    }
-    if [ "$1" = libc++_shared.so ] && [ -f "$ndk_cxx" ]; then echo "$ndk_cxx"; fi
-  }
-  pending="libruby.so libsusanoo.so"
-  packed=" libsusanoo.so "
-  while [ -n "$pending" ]; do
-    set -- $pending
-    lib="$1"
-    shift
-    pending="$*"
-    if [ ! -e "$dest/$lib" ]; then
-      src="$(find_lib "$lib")"
-      [ -n "$src" ] || continue # a system library (libc, liblog, ...)
-      cp -L "$src" "$dest/"
-      packed="$packed$lib "
-    fi
-    needed="$("$READELF" -d "$dest/$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
-    for next in $needed; do
-      case "$packed $pending " in
-        *" $next "*) ;;
-        *) pending="$pending $next" ;;
-      esac
-    done
+  # An embedding app must not have to ship another native library. Only
+  # public Android system libraries may appear in the engine's DT_NEEDED.
+  needed="$("$READELF" -d "$dest/libsusanoo.so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+  for lib in $needed; do
+    case "$lib" in
+      libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libaaudio.so|libz.so) ;;
+      *) fail "$abi libsusanoo.so has an unexpected shared dependency: $lib" ;;
+    esac
   done
+  if [ -n "${SYMBOLS_DIR:-}" ]; then
+    mkdir -p "$SYMBOLS_DIR/$abi"
+    cp "$dest/libsusanoo.so" "$SYMBOLS_DIR/$abi/"
+  fi
   if [ "$STRIP" != 0 ]; then
-    chmod u+w "$dest"/*.so
-    # The libraries with their symbols, for resolving crash addresses
-    # (android/package-engine.sh ships them beside the release).
-    if [ -n "${SYMBOLS_DIR:-}" ]; then
-      mkdir -p "$SYMBOLS_DIR/$abi"
-      cp "$dest"/*.so "$SYMBOLS_DIR/$abi/"
-    fi
-    "$STRIPPER" --strip-unneeded "$dest"/*.so
+    chmod u+w "$dest/libsusanoo.so"
+    "$STRIPPER" --strip-unneeded "$dest/libsusanoo.so"
   fi
   # The JNI entry points are what make this APK the engine's APK and not the
   # engine-less smoke one: refuse to package a library without them. The names
@@ -320,8 +295,10 @@ print("\n".join(sorted(n for n in names if n.startswith("lib/"))))
 ' "$APK")"
 for abi in $ABIS; do
   grep -q "^lib/$abi/libsusanoo.so$" <<<"$libs" || fail "the APK has no lib/$abi/libsusanoo.so"
-  grep -q "^lib/$abi/libruby.so$" <<<"$libs" || fail "the APK has no lib/$abi/libruby.so"
 done
+if grep -Eq '^lib/[^/]+/(libruby[^/]*\.so[^/]*|libc\+\+_shared\.so)$' <<<"$libs"; then
+  fail "the APK contains an unexpected companion library for the engine"
+fi
 grep -q '^assets/soundfonts/GeneralUser-GS.sf2$' <<<"$(python3 -c '
 import sys, zipfile
 

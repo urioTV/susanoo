@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Compose application — the Kotlin/Compose launcher plus the JNI
-# engine (libsusanoo.so, libruby.so, the SoundFont) — for the emulator and
+# engine (libsusanoo.so with embedded Ruby, plus the SoundFont) — for the emulator and
 # installs it. This is the regular build entrypoint; the legacy NativeActivity
 # APK (android/build-apk.sh) still builds, but nothing here uses it.
 #

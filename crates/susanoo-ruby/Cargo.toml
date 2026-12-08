@@ -20,3 +20,7 @@ rb-sys = "0.9.124"
 flate2 = "1"
 # dlopen/dlsym/dlclose for Win32API (miniffi.rs).
 libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Embed Ruby in libsusanoo.so; the Linux harness keeps using host Ruby.
+rb-sys = { version = "0.9.124", features = ["ruby-static"] }

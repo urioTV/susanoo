@@ -48,9 +48,8 @@ android {
                 project.findProperty("susanoo.assetsDir") as String? ?: "../../out/assets",
             )
             // Native libraries come from a staged directory. It is allowed to
-            // be absent or empty: this APK is Compose only and needs no Rust
-            // build. The cutover stages libsusanoo.so + libruby.so here
-            // (android/out/lib is what android/build-apk.sh produces today).
+            // be absent or empty for a Compose-only smoke build. The full
+            // build stages libsusanoo.so, including Ruby, per ABI.
             jniLibs.srcDirs(
                 "src/main/jniLibs",
                 project.findProperty("susanoo.jniLibsDir") as String? ?: "../../out/lib",

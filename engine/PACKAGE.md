@@ -13,21 +13,21 @@ please open an issue so the interface can grow around a real use.
 
 | Path | What |
 |---|---|
-| `jniLibs/<abi>/libsusanoo.so` | the engine (Rust): RGSS classes, renderer, audio, input, the JNI entry points |
-| `jniLibs/<abi>/libruby.so` | mkxp-z's CRuby 3.1 fork, which runs the game's scripts; `libsusanoo.so` links it |
+| `jniLibs/<abi>/libsusanoo.so` | the Rust engine, JNI entry points and statically linked mkxp-z CRuby 3.1 |
 | `assets/soundfonts/` | the GeneralUser GS SoundFont the engine renders MIDI with, and its licence |
 | `kotlin/dev/susanoo/app/engine/EngineBridge.kt` | the Kotlin declarations of every JNI entry point |
 | `LICENSE`, `NOTICE` | GPL-3.0-or-later, and the third-party components |
 
 ABIs: `arm64-v8a` (devices) and `x86_64` (emulators, Chromebooks). Android 9
-(API 28) or later. The renderer uses Vulkan and falls back to OpenGL ES 3.
+(API 28) or later. The host ships one engine library per ABI; no separate
+Ruby or C++ runtime library is needed. The renderer uses Vulkan and falls back
+to OpenGL ES 3.
 
 ## Wiring it into an app
 
-1. Copy `jniLibs/` into your module's `src/main/jniLibs/` and
-   `assets/soundfonts/` into `src/main/assets/soundfonts/` (keep the file name
-   `GeneralUser-GS.sf2`; without it, MIDI music is silent and everything else
-   plays).
+1. Copy `jniLibs/` into your module's `src/main/jniLibs/`. For MIDI music,
+   also copy `assets/soundfonts/` into `src/main/assets/soundfonts/` and keep
+   the file name `GeneralUser-GS.sf2`.
 2. Add `EngineBridge.kt` to your sources **unchanged, in the package
    `dev.susanoo.app.engine`**. The JNI symbols are named after that class
    (`Java_dev_susanoo_app_engine_EngineBridge_native…`), so it cannot be
