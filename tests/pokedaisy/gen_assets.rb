@@ -25,9 +25,10 @@ INI
 
 # ---- Data/Scripts.rxdata: [id, name, zlib-deflated source] as RGSS1 reads it ------------------------------------------
 scripts = [
-  [1, "PokeDaisy fixture: Essentials-shaped stubs", File.binread(stubs_path)],
-  [2, "PokeDaisy fixture: scene", File.binread(main_path)],
-].map { |id, name, code| [id, name, Zlib::Deflate.deflate(code, 9)] }
+  [1, "PokeDaisy fixture: Essentials-shaped stubs", stubs_path],
+  [2, "PokeDaisy fixture: the companion's battle picks", File.join(File.dirname(stubs_path), "battle_picks.rb")],
+  [3, "PokeDaisy fixture: scene", main_path],
+].map { |id, name, path| [id, name, Zlib::Deflate.deflate(File.binread(path), 9)] }
 write(out, "Data/Scripts.rxdata", Marshal.dump(scripts))
 
 # ---- PNG (8-bit RGBA, filter 0) -------------------------------------------------------------------------------------

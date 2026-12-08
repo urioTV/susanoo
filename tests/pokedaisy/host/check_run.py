@@ -2,6 +2,7 @@
 """Checks one host run of the fixture (host/run.rb): its PKFIX markers and, when given, the companion's snapshots.
 
 usage: check_run.py LOG --expect-load {none,found} [--reload-from OTHER_LOG] [--snapshots NDJSON]
+                        [--picks {none,channel}] [--channel-log NDJSON]
 Exit 0 when every check passes; each check is printed as ok/FAIL.
 """
 import argparse
@@ -28,6 +29,13 @@ ORDER = [
 failures = []
 
 
+def _snapshot_bodies(path):
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [json.loads(line)["json"] for line in fh if line.strip()]
+
+
 def check(name, ok, detail=""):
     print(f"{'ok  ' if ok else 'FAIL'} {name} {detail}".rstrip())
     if not ok:
@@ -40,6 +48,8 @@ def main() -> int:
     ap.add_argument("--expect-load", choices=["none", "found"], required=True)
     ap.add_argument("--reload-from")
     ap.add_argument("--snapshots")
+    ap.add_argument("--picks", choices=["none", "channel"], default="none")
+    ap.add_argument("--channel-log")
     args = ap.parse_args()
 
     lines = open(args.log, encoding="utf-8").read().splitlines()
@@ -81,6 +91,46 @@ def main() -> int:
             check("load: the earlier run's reload state comes back",
                   r is not None and r.groups() == m.groups(),
                   f"earlier={r.groups() if r else None} now={m.groups()}")
+
+    bat = next((l for l in pk if l.startswith("PKFIX: BATTLE turn")), "")
+    path = next((l for l in pk if l.startswith("PKFIX: BATTLE pick_path=")), "")
+    picks = [l for l in pk if l.startswith("PKFIX: PICK ")]
+    if args.picks == "none":
+        check("picks: none consumed (Input drove the battle)", not picks, f"{len(picks)} PICK lines")
+        check("picks: pick_path=input", path == "PKFIX: BATTLE pick_path=input", path)
+    else:
+        wanted = ["PKFIX: PICK kind=action index=0 menu=command",
+                  "PKFIX: PICK kind=back index=nil menu=fight",
+                  "PKFIX: PICK kind=action index=0 menu=command",
+                  "PKFIX: PICK kind=fight index=1 menu=fight"]
+        check("picks: the four picks, in the script's order", picks == wanted, str(picks))
+        check("picks: pick_path=channel", path == "PKFIX: BATTLE pick_path=channel", path)
+        check("picks: the picked move is the turn's move", "command=0 move=1" in bat, bat)
+        check("picks: no pick was ignored", not any(l.startswith("PKFIX: INFO pick ignored") for l in pk))
+
+    if args.channel_log:
+        events = [json.loads(l) for l in open(args.channel_log, encoding="utf-8") if l.strip()]
+        shows = [e for e in events if e["event"] == "publish"]
+        menus_shown = [e for e in shows if e["menu"]]  # the ones published with a battle menu waiting
+        served = [e for e in events if e["event"] == "serve"]
+        refused = [e for e in events if e["event"] == "refused"]
+        check("channel: the preload published from the fixture", len(shows) >= 4, f"{len(shows)} publishes")
+        menus = [e["menu"] for e in shows]
+        check("channel: a command snapshot, then a fight one",
+              "command" in menus and "fight" in menus and menus.index("command") < menus.index("fight"),
+              str(sorted(set(menus))))
+        check("channel: every in-menu publish names the battle and its battler",
+              len(menus_shown) >= 4 and all(e["battle_id"] is not None and e["battler"] == 0 for e in menus_shown),
+              f"{len(menus_shown)} in-menu publishes")
+        ids = [e["menu_id"] for e in menus_shown]
+        check("channel: each menu entry is its own context (menu ids rise)",
+              ids == sorted(set(ids)) and len(ids) >= 4, str(ids))
+        check("channel: no pick asked for with a context never shown", not refused,
+              str([(e["menu"], e["menu_id"], e["presented"]) for e in refused[:2]]))
+        check("channel: the script's four picks were served", len(served) == 4,
+              str([(e["kind"], e["index"], e["menu"]) for e in served]))
+        check("channel: the party's moves travel in the snapshot",
+              any('"moves"' in s and "Nudge" in s for s in _snapshot_bodies(args.snapshots)))
 
     if args.snapshots:
         snaps = []

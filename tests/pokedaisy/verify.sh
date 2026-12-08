@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Host-only checks of the PokeDaisy fixture. Builds it, checks the ZIP's structure and its determinism, compiles the
 # scripts, then runs the scene on the host against a stand-in for RGSS (host/rgss_mock.rb): a run with PokeDaisy's
-# companion preload (its snapshots checked), a second run on the same save folder (the reload across runs), and a run
-# on a fresh folder. No device, no emulator, no adb, no app: the engine is not run here.
+# companion preload (its snapshots checked), a second run on the same save folder (the reload across runs), a run on a
+# fresh folder, and a run whose battle is driven by the companion's picks (host/channel_stub.rb stands in for the core's
+# SusanooCompanionChannel). No device, no emulator, no adb, no app: the engine is not run here.
 #
 #   tests/pokedaisy/verify.sh
 #   POKEDAISY_PRELOAD=/path/to/pokedaisy_companion.rb tests/pokedaisy/verify.sh   (default: the PokeDaisy checkout's)
@@ -66,22 +67,34 @@ LOG_A="$WORK/run-a.log"; SNAP_A="$WORK/run-a.ndjson"
 nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$DATA_A" "$SNAP_A" \
   $( [ -f "$PRELOAD" ] && echo "$PRELOAD" ) > "$LOG_A" 2>&1 || { cat "$LOG_A"; echo "FAIL run A exited non-zero"; exit 1; }
 if [ -f "$PRELOAD" ]; then
-  python3 "$HERE/host/check_run.py" "$LOG_A" --expect-load none --snapshots "$SNAP_A"
+  nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_A" --expect-load none --snapshots "$SNAP_A" --picks none
 else
   echo "skip companion checks: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
-  python3 "$HERE/host/check_run.py" "$LOG_A" --expect-load none
+  nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_A" --expect-load none
 fi
 
 echo "== host run B: the same save folder, no preload (the save of run A comes back)"
 LOG_B="$WORK/run-b.log"
 nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$DATA_A" "$WORK/run-b.ndjson" \
   > "$LOG_B" 2>&1 || { cat "$LOG_B"; echo "FAIL run B exited non-zero"; exit 1; }
-python3 "$HERE/host/check_run.py" "$LOG_B" --expect-load found --reload-from "$LOG_A"
+nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_B" --expect-load found --reload-from "$LOG_A"
 
 echo "== host run C: a fresh save folder, no preload"
 LOG_C="$WORK/run-c.log"
 nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$WORK/data-c" "$WORK/run-c.ndjson" \
   > "$LOG_C" 2>&1 || { cat "$LOG_C"; echo "FAIL run C exited non-zero"; exit 1; }
-python3 "$HERE/host/check_run.py" "$LOG_C" --expect-load none
+nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_C" --expect-load none
+
+if [ -f "$PRELOAD" ]; then
+  echo "== host run D: the battle driven by the companion's picks (synthetic channel)"
+  LOG_D="$WORK/run-d.log"; CHAN_D="$WORK/run-d.channel.ndjson"; SNAP_D="$WORK/run-d.snapshots.ndjson"
+  FIXTURE_CHANNEL_LOG="$CHAN_D" FIXTURE_SNAP="$SNAP_D" \
+    nix shell nixpkgs#ruby --option builders '' -c ruby "$HERE/host/run.rb" "$GAME" "$WORK/data-d" "$WORK/run-d.mailbox.ndjson" \
+      "$PRELOAD" picks "$HERE/host/channel_stub.rb" > "$LOG_D" 2>&1 || { cat "$LOG_D"; echo "FAIL run D exited non-zero"; exit 1; }
+  nix shell nixpkgs#python3 --option builders '' -c python3 "$HERE/host/check_run.py" "$LOG_D" --expect-load none \
+    --snapshots "$SNAP_D" --picks channel --channel-log "$CHAN_D"
+else
+  echo "skip the picks run: no preload at $PRELOAD (set POKEDAISY_PRELOAD)"
+fi
 
 echo "== done: fixture at $OUT (ZIP $OUT.zip, sha256 $sha_zip)"

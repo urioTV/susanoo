@@ -342,8 +342,8 @@ class PokeBattle_Battle
   def pbStartBattle
     $game_temp.in_battle = true
     choice = @scene.pbCommandMenuEx(0)
-    move = choice == 0 ? @scene.pbFightMenu(0) : nil
-    System.puts("PKFIX: BATTLE turn command=#{choice.inspect} move=#{move.inspect}")
+    System.puts("PKFIX: BATTLE turn command=#{choice.inspect} move=#{@scene.move.inspect}")
+    System.puts("PKFIX: BATTLE pick_path=#{@scene.pick_path}")
     choice
   ensure
     $game_temp.in_battle = false
@@ -366,32 +366,62 @@ end
 
 class PokeBattle_Scene
   MENU_FRAMES = 1200 # 20 s at 60 fps: a menu nobody answers gives up, as the battle would wait
+  COMMANDS = ["FIGHT", "BAG", "POKEMON", "RUN"].freeze
+  FIGHT = 0
 
-  attr_reader :sprites
+  attr_reader :sprites, :move, :pick_path
 
   def initialize(battle)
     @battle = battle
     @sprites = {}
+    @move = nil
+    @pick_path = :input # the companion's picks take over when one is used (FixturePicks)
   end
 
-  def pbCommandMenuEx(_idx)
-    win = PokeBattle_MenuWindow.new(["FIGHT", "BAG", "POKEMON", "RUN"])
-    @sprites["commandWindow"] = win
-    menu_loop(win)
-  ensure
-    @sprites.delete("commandWindow")
+  # The command stage, then the fight stage when FIGHT is picked; a BACK in the fight stage opens the command menu
+  # again, as the game's own would. Both stages take the companion's picks (FixturePicks) and the keys.
+  def pbCommandMenuEx(idxBattler = 0)
+    @move = nil
+    tries = 0
+    while tries < 4
+      tries += 1
+      FixturePicks.enter(:command, idxBattler)
+      win = open_window("commandWindow", COMMANDS)
+      answer = run_menu(win, :command)
+      close_window("commandWindow")
+      return nil unless answer # a timeout, or a BACK at the command window: no command this turn
+      command = answer[1]
+      return command unless command == FIGHT
+      @move = pbFightMenu(idxBattler)
+      return FIGHT unless @move.nil? # a move was picked; a BACK (or a timeout) opens the command menu again
+    end
+    nil
   end
 
-  def pbFightMenu(_idx)
-    battler = @battle.battlers.find { |b| b.index.even? }
-    win = PokeBattle_MenuWindow.new(battler.moves.map(&:name))
-    @sprites["fightWindow"] = win
-    menu_loop(win)
-  ensure
-    @sprites.delete("fightWindow")
+  def pbFightMenu(idxBattler = 0)
+    battler = @battle.battlers.select { |b| b.index.even? }.first || @battle.battlers.first
+    FixturePicks.enter(:fight, idxBattler)
+    win = open_window("fightWindow", battler.moves.map(&:name))
+    answer = run_menu(win, :fight)
+    close_window("fightWindow")
+    return nil unless answer && answer[0] == :fight
+    index = answer[1]
+    return index if index < battler.moves.length
+    System.puts("PKFIX: INFO pick ignored kind=fight index=#{index.inspect} menu=fight: no such move")
+    nil
   end
 
-  # One frame of the menu: the cursor and the answers. The companion's picks go through the same reads.
+  def open_window(key, names)
+    win = PokeBattle_MenuWindow.new(names)
+    @sprites[key] = win
+    win
+  end
+
+  def close_window(key)
+    @sprites.delete(key)
+  end
+
+  # One frame of the menu: the cursor and the answers. The keys, when no pick answers this frame.
   def pbUpdate(cw = nil)
     return unless cw
     cw.index = (cw.index - 1) % cw.count if Input.trigger?(Input::LEFT) || Input.trigger?(Input::UP)
@@ -400,14 +430,25 @@ class PokeBattle_Scene
     cw.cancelled = true if Input.trigger?(Input::B)
   end
 
-  # A new frame first: the key that opened the menu is the last frame's press, not this one's.
-  def menu_loop(win)
+  # One window's frames: the companion's pick first, then the keys. Returns [kind, index] ([kind] :action at the command
+  # stage, :fight in the fight stage), [:back], or nil when the window timed out.
+  def run_menu(win, stage)
     MENU_FRAMES.times do
-      Graphics.update
+      Graphics.update # the engine frame: the preload publishes here and takes a pick into its own hand
       Input.update
+      pick = FixturePicks.take
+      answer = pick ? FixturePicks.answer(stage, pick) : nil
+      if answer
+        return answer if answer[0] == :back
+        @pick_path = :channel
+        win.index = answer[1]
+        win.confirmed = true
+        return answer
+      end
+      next if pick # a pick for the other window: dropped, and the keys get no say in the same frame
       pbUpdate(win)
-      return win.index if win.confirmed
-      return nil if win.cancelled
+      return [stage == :command ? :action : :fight, win.index] if win.confirmed
+      return [:back] if win.cancelled
     end
     nil
   end
