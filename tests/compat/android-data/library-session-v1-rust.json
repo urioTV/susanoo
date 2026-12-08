@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "section": "favorites",
+  "search": "fusion",
+  "scroll": 512.5,
+  "launch": {
+    "game_dir": "/storage/emulated/0/Games/Alfa",
+    "config_path": "/data/susanoo/runs/alfa/susanoo-engine.json",
+    "title": "Alfa Title"
+  }
+}

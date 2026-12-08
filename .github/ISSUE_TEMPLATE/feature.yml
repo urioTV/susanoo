@@ -1,0 +1,26 @@
+name: Feature or change
+description: Something the project should do, or do differently
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is the problem
+      description: What a player cannot do today, or what is awkward
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+      description: A sketch is enough; a design is better. Say what changes for a game, if anything.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: markdown
+    attributes:
+      value: |
+        Reminder: the project targets **Android** with one application. Proposals
+        that add a second app, a desktop product or a sandbox around games are
+        outside what this repository does today.

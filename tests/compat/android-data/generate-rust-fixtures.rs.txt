@@ -1,0 +1,150 @@
+// Reference only: this file is NOT part of the Cargo workspace. See README.md.
+//! Scratch generator (NOT committed): writes Susanoo's on-disk formats with
+//! the real susanoo-core serializers, for the Kotlin compat tests.
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use susanoo_core::dual::DisplayMode;
+use susanoo_core::engine::LaunchSettings;
+use susanoo_core::entry::{GameEntry, RuntimeMode, stable_id};
+use susanoo_core::library::GameLibrary;
+use susanoo_core::metadata::Engine;
+use susanoo_core::scan::{ScanOptions, scan_roots};
+use susanoo_core::session::{LibrarySession, PendingLaunch, save_to};
+use susanoo_core::settings::Settings;
+use susanoo_core::storage::StorageRoot;
+
+fn write_tree(root: &Path) {
+    let _ = fs::remove_dir_all(root);
+    let games = root.join("Games");
+    let f = |p: PathBuf, bytes: &[u8]| {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    };
+    // XP game with an ASCII INI title and RGSS1 in Library=.
+    f(games.join("Alfa/Game.exe"), b"MZ");
+    f(games.join("Alfa/Game.ini"), b"[Game]\r\nRTP=\r\nTitle=Alfa Title\r\nLibrary=System\\RGSS104E.dll\r\n");
+    f(games.join("Alfa/Save1.rxdata"), b"x");
+    // UTF-16LE INI with BOM, VX via Library=; no Title -> folder name.
+    let mut utf16: Vec<u8> = vec![0xff, 0xfe];
+    for unit in "[Game]\r\nTitle=Béta Gra\r\nLibrary=System\\RGSS202J.dll\r\n".encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    f(games.join("Beta/Game.ini"), &utf16);
+    f(games.join("Beta/Game.rgss3a"), b"RGSS");
+    f(games.join("Beta/Game.exe"), b"MZ");
+    // Nested game: Gamma is not a game, Gamma/Sub is.
+    f(games.join("Gamma/Sub/Game.exe"), b"MZ");
+    f(games.join("Gamma/Sub/game.INI"), b"[game]\nTitle=  Gamma Sub  \n");
+    // Skipped: hidden, ignored name, too deep (depth 5 below the root).
+    f(games.join(".Hidden/Game.exe"), b"MZ");
+    f(games.join("AppData/Game.exe"), b"MZ");
+    f(games.join("Deep/a/b/c/d/e/Game.exe"), b"MZ");
+    f(games.join("notes.txt"), b"not a game");
+}
+
+fn rel(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root).unwrap().to_string_lossy().into_owned()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let out = PathBuf::from(&args[1]); // tests/compat/android-data
+    let tmp = std::env::temp_dir().join("kd-rust-compat-run");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    // Let the library's default data_dir point at a scratch folder.
+    unsafe { std::env::set_var("XDG_DATA_HOME", &tmp) };
+    fs::create_dir_all(&out).unwrap();
+
+    // 1. Settings exactly as the Rust app writes them, with non-default values.
+    let settings = Settings {
+        version: 1,
+        launch: LaunchSettings {
+            debug: true,
+            display_fps: true,
+            vsync: false,
+            fullscreen: true,
+            fixed_aspect_ratio: false,
+            pixel_perfect: true,
+            smooth_scaling: true,
+            ambilight: false,
+            soundfont: Some(PathBuf::from("/storage/emulated/0/Music/GeneralUser.sf2")),
+            music_volume: 80,
+            effects_volume: 60,
+        },
+        scan_roots: vec![PathBuf::from("/storage/emulated/0/Games")],
+        scan_depth: 6,
+        sort: "title_asc".into(),
+        view: "list".into(),
+        display_mode: DisplayMode::Single,
+        fast_forward_multiplier: 4,
+    };
+    settings.save(&out.join("settings-v1-rust.json")).unwrap();
+
+    // 2. Library with a fully populated entry and a bare one.
+    let mut library = GameLibrary::new();
+    let mut alfa = GameEntry::new("/storage/emulated/0/Games/Alfa");
+    alfa.title = "Alfa Title".into();
+    alfa.executable = Some(PathBuf::from("/storage/emulated/0/Games/Alfa/Game.exe"));
+    alfa.icon = Some(PathBuf::from("/data/susanoo/icons/alfa.png"));
+    alfa.cover = Some(PathBuf::from("/data/susanoo/covers/alfa.png"));
+    alfa.engine = Engine::Rgss1;
+    alfa.version_id = Some(-42);
+    alfa.saves = 3;
+    alfa.last_modified = Some(1_700_000_000);
+    alfa.runtime = RuntimeMode::Ruby18;
+    alfa.favorite = true;
+    alfa.last_played = Some(1_700_000_500);
+    library.add(alfa);
+    let mut beta = GameEntry::new("/storage/emulated/0/Games/Beta");
+    beta.engine = Engine::Rgss3;
+    library.add(beta);
+    library.save(&out.join("game-library-v1-rust.json")).unwrap();
+
+    // 3. Session with a pending launch, and one without.
+    save_to(
+        &out.join("library-session-v1-rust.json"),
+        &LibrarySession::new("favorites", "fusion", 512.5).with_launch(Some(PendingLaunch {
+            game_dir: "/storage/emulated/0/Games/Alfa".into(),
+            config_path: "/data/susanoo/runs/alfa/susanoo-engine.json".into(),
+            title: "Alfa Title".into(),
+        })),
+    )
+    .unwrap();
+    save_to(
+        &out.join("library-session-no-launch-v1-rust.json"),
+        &LibrarySession::new("library", "dark", 120.0),
+    )
+    .unwrap();
+
+    // 4. Scan of a fixture tree, with the expected entries.
+    let tree = out.join("scan-tree");
+    write_tree(&tree);
+    let outcome = scan_roots(
+        &[StorageRoot::new(tree.join("Games"), "Games")],
+        &ScanOptions::default(),
+    );
+    let mut lines = Vec::new();
+    for entry in &outcome.entries {
+        lines.push(format!(
+            "{{\"path\":{},\"title\":{},\"executable\":{},\"engine\":{},\"saves\":{}}}",
+            serde_json::json!(rel(&tree, Path::new(&entry.path))),
+            serde_json::json!(entry.title),
+            serde_json::json!(entry.executable.as_ref().map(|p| rel(&tree, p))),
+            serde_json::json!(format!("{:?}", entry.engine)),
+            entry.saves,
+        ));
+    }
+    let expected = format!("[\n  {}\n]\n", lines.join(",\n  "));
+    fs::write(out.join("scan-expected-rust.json"), expected).unwrap();
+
+    // 5. Stable ids pinned from the Rust hash.
+    let samples = ["/storage/emulated/0/Games/Alfa", "C:\\Games\\Beta", "", "/gry/Zażółć gęślą jaźń"];
+    let ids: Vec<String> = samples
+        .iter()
+        .map(|p| format!("{{\"path\":{},\"id\":{}}}", serde_json::json!(p), serde_json::json!(stable_id(Path::new(p)))))
+        .collect();
+    fs::write(out.join("stable-ids-rust.json"), format!("[\n  {}\n]\n", ids.join(",\n  "))).unwrap();
+    println!("written to {}", out.display());
+}

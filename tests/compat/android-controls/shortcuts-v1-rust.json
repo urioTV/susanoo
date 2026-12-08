@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "shortcuts": [
+    {
+      "key": "D",
+      "pad_button": "A",
+      "touch": true
+    },
+    {
+      "key": "E",
+      "touch": false
+    },
+    {
+      "key": "RETURN",
+      "touch": true
+    }
+  ]
+}

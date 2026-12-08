@@ -1,0 +1,29 @@
+[package]
+name = "susanoo-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Susanoo's renderer: the RGSS drawing primitives on wgpu (Vulkan first, OpenGL ES as the fallback)"
+
+[dev-dependencies]
+image.workspace = true
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+# The Android `ANativeWindow` handle the host's `SurfaceView` is (see
+# `android_window`).
+raw-window-handle = "0.6"
+thiserror.workspace = true
+wgpu = { version = "30", default-features = false, features = [
+  "wgsl",
+  # Vulkan is the first choice; GL is the fallback the same pipelines and
+  # textures run on when this machine cannot give Vulkan a device or a
+  # presentable window surface (see `gpu::Backend`).
+  "vulkan",
+  "gles",
+] }
+

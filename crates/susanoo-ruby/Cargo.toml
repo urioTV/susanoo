@@ -1,0 +1,22 @@
+[package]
+name = "susanoo-ruby"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "RGSS classes written in Rust, defined into the engine's Ruby VM"
+
+[dependencies]
+# The engine embeds libruby (mkxp-z's Ruby 3.1 fork) and starts the VM;
+# these classes only define themselves into it.
+magnus = { version = "0.9", features = ["embed", "rb-sys"] }
+# Raw calls into libruby that magnus does not wrap (rb_obj_init_copy, rb_num2int,
+# rb_sprintf, ...). Same version as magnus's own; the features are unified.
+rb-sys = "0.9.124"
+# The script runner inflates each section of Scripts.rxdata (the zlib stream
+# the C++ `uncompress` decoded). Pure-Rust backend, as image's png already uses.
+flate2 = "1"
+# dlopen/dlsym/dlclose for Win32API (miniffi.rs).
+libc = "0.2"

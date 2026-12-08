@@ -1,0 +1,21 @@
+RUNNER: bitmap.size [8, 4, [0, 0, 8, 4]]
+RUNNER: bitmap.pixels [(255.000000, 128.000000, 0.000000, 255.000000), (255.000000, 128.000000, 0.000000, 255.000000)]
+RUNNER: bitmap.set_pixel (10.000000, 20.000000, 30.000000, 40.000000)
+RUNNER: bitmap.clear_rect [(0.000000, 0.000000, 0.000000, 0.000000), (0.000000, 0.000000, 0.000000, 0.000000), (255.000000, 128.000000, 0.000000, 255.000000)]
+RUNNER: bitmap.raw [128, true]
+RUNNER: bitmap.raw_round_trip true
+RUNNER: bitmap.copy [false, 8]
+RUNNER: bitmap.font ["Font", false, 42, 42]
+RUNNER: bitmap.text_size [true, "Rect"]
+RUNNER: bitmap.text ["none", "none"]
+RUNNER: bitmap.animation [false, 1, 0]
+RUNNER: bitmap.animation_frames [true, 3, 0]
+RUNNER: bitmap.animation_next 1
+RUNNER: bitmap.snap [2, 2, false, "MKXPError: Operation only supported for animated bitmaps"]
+RUNNER: bitmap.screen_snap ["Bitmap", false, 640, 480]
+RUNNER: bitmap.dispose [true, "RGSSError: disposed bitmap", "RGSSError: disposed bitmap"]
+RUNNER: bitmap.dispose_twice ["none", true]
+RUNNER: bitmap.drawn [(0.000000, 0.000000, 255.000000, 255.000000), (0.000000, 0.000000, 0.000000, 255.000000)]
+RUNNER: bitmap.screenshot [640, 480]
+RUNNER: bitmap.max_size true
+RUNNER: end bitmap

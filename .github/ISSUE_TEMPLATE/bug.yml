@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please do not attach games or save files you do
+        not have the right to share, and report security problems privately
+        (see `SECURITY.md`) instead of here.
+  - type: input
+    id: build
+    attributes:
+      label: Build
+      description: The commit or APK you tested (`git rev-parse --short HEAD`)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: e.g. Pixel 8, Android 15; or emulator x86_64, API 35
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: The game
+      description: Which game (and which engine: XP / VX / VX Ace) shows the problem
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Scan the library
+        2. Start the game
+        3. Open the pause menu
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: "`adb logcat -d | grep -E 'SANITY|susanoo|mkxp'`"
+      render: shell

@@ -1,0 +1,14 @@
+// Reference only: this file is NOT part of the Cargo workspace. See README.md.
+//! Scratch check (NOT committed): the Rust loader reads a file Kotlin keeps rows in.
+use std::path::PathBuf;
+
+use susanoo_core::shortcuts::Profile;
+
+fn main() {
+    let path = PathBuf::from(std::env::args().nth(1).expect("shortcuts.json path"));
+    let profile = Profile::load(&path).expect("Rust reads the file without error");
+    for shortcut in &profile.shortcuts {
+        println!("row scancode={} pad_button={:?} touch={}", shortcut.scancode, shortcut.pad_button, shortcut.touch);
+    }
+    println!("rows loaded: {}", profile.shortcuts.len());
+}

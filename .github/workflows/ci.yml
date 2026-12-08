@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  check:
+    name: flake, format, clippy, tests, licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # The `ci` profile carries no Android SDK, but evaluating the flake
+            # evaluates every profile, and the Android SDK is unfree.
+            allow-unfree = true
+
+      - name: Flake evaluation
+        run: nix flake check --no-build
+
+      - name: Nix formatting
+        run: nix develop .#tools -c alejandra --check .
+
+      # The engine embeds mkxp-z's Ruby 3.1 fork; rb-sys reads its RbConfig and
+      # the tests start its VM. Built once per change of the build recipe.
+      - name: Cache the engine's Ruby
+        id: ruby-cache
+        uses: actions/cache@v4
+        with:
+          path: runtime/ruby-host/install
+          key: ruby-host-${{ runner.os }}-${{ hashFiles('runtime/ruby-host/build.sh', 'nix/devshells/engine.nix', 'flake.lock') }}
+
+      - name: Build the engine's Ruby
+        if: steps.ruby-cache.outputs.cache-hit != 'true'
+        run: nix develop .#engine -c ./runtime/ruby-host/build.sh all
+
+      - name: Rust formatting
+        run: nix develop .#ci -c cargo fmt --all -- --check
+
+      - name: Clippy
+        run: nix develop .#ci -c cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: nix develop .#ci -c cargo nextest run --workspace
+
+      - name: Licences and advisories
+        run: nix develop .#ci -c cargo deny check

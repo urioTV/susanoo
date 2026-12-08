@@ -1,0 +1,9 @@
+RUNNER: surface.classes [["Array", 4], ["Array", 4], ["Array", 4], ["Array", 5]]
+RUNNER: surface.ids [42, 1, 5, 9]
+RUNNER: surface.names ["Alpha", "Beta", "Gamma", "Delta"]
+RUNNER: surface.encodings [["UTF-8", "UTF-8", "UTF-8"], ["UTF-8", "UTF-8", "UTF-8"], ["UTF-8", "UTF-8", "UTF-8"], ["UTF-8", "UTF-8", "UTF-8"]]
+RUNNER: surface.decoded ["# Alpha", "# Beta", "# Gamma", "# Delta"]
+RUNNER: surface.inflate [true, true, true, true]
+RUNNER: surface.frozen [false, [[false, false, false], [false, false, false], [false, false, false], [false, false, false]]]
+RUNNER: surface.tail ["extra", "# Delta"]
+RUNNER: end surface

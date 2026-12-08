@@ -1,0 +1,49 @@
+[package]
+name = "susanoo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Susanoo's engine: the RGSS runtime, embedded Ruby VM and Android JNI session"
+
+[lib]
+# libsusanoo.so: the host application loads it and drives it through the JNI
+# session in `engine_jni.rs`.
+name = "susanoo"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The engine's fallback font is WenQuanYi Micro Hei instead of Liberation Sans
+# (font_host.rs). Off by default, as the meson option was.
+cjk-fallback-font = []
+
+[dependencies]
+image.workspace = true
+# Text encodings (Game.ini titles, mkxp.json): chardetng guesses like a
+# browser, encoding_rs converts.
+chardetng = "0.1"
+encoding_rs = "0.8"
+susanoo-core.workspace = true
+susanoo-audio.workspace = true
+susanoo-font.workspace = true
+susanoo-input = { path = "../susanoo-input" }
+susanoo-movie = { path = "../susanoo-movie" }
+# Draws the frames the engine describes, on Vulkan (render.rs).
+susanoo-render = { path = "../susanoo-render" }
+susanoo-ruby = { path = "../susanoo-ruby" }
+susanoo-scene = { path = "../susanoo-scene" }
+# HTTPLite (http_host.rs): rustls with the Mozilla roots, no system TLS.
+ureq = "3"
+magnus = "0.9"
+# The companion snapshot (companion.rs): a game's Hash, as JSON for the panel.
+serde_json.workspace = true
+rgss.workspace = true
+# The sound card: cpal picks ALSA, PipeWire or AAudio per platform.
+cpal.workspace = true
+
+# The APK's assets: the Java AssetManager, reached through the activity.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"

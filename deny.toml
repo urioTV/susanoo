@@ -1,0 +1,59 @@
+# cargo-deny: licences and advisories.
+#
+# Note: mkxp-z is GPLv2+ and `eframe`/`egui` are MIT/Apache-2.0.
+# The whole application is GPL-3.0-or-later, so the allow-list is broad but
+# MUST include GPL-3.0.
+
+[graph]
+targets = []
+
+[licenses]
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CC0-1.0",
+  "BSL-1.0",
+  "OpenSSL",
+  # Fonts bundled with `epaint_default_fonts`.
+  "OFL-1.1",
+  # Mozilla's CA roots in webpki-roots (HTTPLite over TLS): permissive data.
+  "CDLA-Permissive-2.0",
+  "Ubuntu-font-1.0",
+  "GPL-3.0-only",
+  "GPL-3.0-or-later",
+  "LGPL-3.0-only",
+  "LGPL-3.0-or-later",
+]
+confidence-threshold = 0.8
+private = { ignore = false }
+# The allow-list is broader than what we actually pull in; allowed but
+# unused licences must not be an error.
+unused-allowed-license = "allow"
+
+[bans]
+# Duplicate versions in the dependency tree (winit/egui pull in plenty) are
+# unavoidable — reported, not blocking.
+multiple-versions = "allow"
+# `dep.workspace = true` resolves to a path dependency inside the workspace,
+# not a registry wildcard. cargo-deny treats it as a wildcard until the crate
+# declares `publish = false`, hence the relaxed rule. Registry dependencies
+# are pinned anyway.
+wildcards = "allow"
+
+[advisories]
+version = 2
+yanked = "warn"
+ignore = [
+  # ttf-parser is unmaintained, not vulnerable. It reaches us through
+  # eframe -> egui -> epaint, which parses the bundled fonts; there is no
+  # safe upgrade until egui moves to skrifa. Revisit when eframe updates.
+  "RUSTSEC-2026-0192",
+]

@@ -1,0 +1,44 @@
+/target
+/.direnv
+/.gradle
+/.android-sdk
+/local.properties
+result
+result-*
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Ruby cross-build workspace
+/runtime/ruby-android/src
+/runtime/ruby-android/install
+
+# Android Ruby cross-build
+/runtime/ruby-android/build-*
+
+# Game APK build
+/tests/game/out
+# Fixture games the check scripts build (tests/pause/make.sh)
+/tests/pause/out
+/tests/shortcuts/out
+
+# Emulator AVDs and logs (android/emulator.sh)
+/.android
+/android/out
+# Compose launcher build (android/compose): Gradle, Kotlin and APK output
+/android/compose/.gradle
+/android/compose/.kotlin
+/android/compose/build
+/android/compose/out
+/android/compose/app/build
+/android/compose/local.properties
+/runtime/ruby-host/build
+/runtime/ruby-host/install
+
+# Bundled SoundFont binaries come from Nix (SUSANOO_SOUNDFONT), never git
+*.sf2
+
+# Python bytecode from the UI suites
+__pycache__/
+*.pyc

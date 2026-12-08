@@ -1,0 +1,191 @@
+name: APK
+
+# Builds the Android application on every change, and publishes it on a tag.
+#
+#   push to main, pull request, manual run
+#       a debuggable APK signed with a throwaway debug key, kept as a workflow
+#       artifact for 30 days (for testing, not for players)
+#   tag v*  (for example v0.1.0)
+#       the release APK, signed with the project's release key from the
+#       repository secrets, attached to a GitHub release whose notes are that
+#       version's section of CHANGELOG.md
+#
+# Both ABIs (arm64-v8a for devices, x86_64 for emulators and Chromebooks) are
+# packed into one APK.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: build the APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+    steps:
+      # The Android SDK, NDK, Rust toolchain and two Ruby builds need room the
+      # runner does not have by default.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # The Android SDK and NDK are unfree; the flake accepts Google's
+            # SDK licence (see docs/development.md, "Legal note").
+            allow-unfree = true
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            name="${GITHUB_REF_NAME#v}"
+            IFS=. read -r major minor patch <<<"${name%%-*}"
+            code=$((major * 1000000 + minor * 1000 + patch))
+            signing=release
+          else
+            base="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+            name="$base-dev+${GITHUB_SHA::7}"
+            code=1
+            signing=debug
+          fi
+          {
+            echo "name=$name"
+            echo "code=$code"
+            echo "signing=$signing"
+          } >>"$GITHUB_OUTPUT"
+          echo "Susanoo $name (versionCode $code, $signing signing)"
+
+      # mkxp-z's Ruby: once for the host (the cross build's baseruby and the
+      # engine's RbConfig) and once per Android ABI. Rebuilt only when a recipe
+      # or the toolchain changes.
+      - name: Cache the Ruby builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            runtime/ruby-host/install
+            runtime/ruby-android/install
+          key: ruby-android-${{ runner.os }}-${{ hashFiles('runtime/ruby-host/build.sh', 'runtime/ruby-android/build.sh', 'runtime/android-abi.sh', 'nix/devshells/*.nix', 'flake.lock') }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Write the release key
+        if: steps.version.outputs.signing == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SUSANOO_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::the release key secrets are not set"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d >"$RUNNER_TEMP/release.keystore"
+
+      - name: Build
+        env:
+          SIGNING: ${{ steps.version.outputs.signing }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          ABIS: arm64-v8a x86_64
+          SUSANOO_RELEASE_KEYSTORE: ${{ steps.version.outputs.signing == 'release' && format('{0}/release.keystore', runner.temp) || '' }}
+          SUSANOO_RELEASE_STORE_PASSWORD: ${{ secrets.SUSANOO_RELEASE_STORE_PASSWORD }}
+          SUSANOO_RELEASE_KEY_ALIAS: ${{ secrets.SUSANOO_RELEASE_KEY_ALIAS }}
+          SUSANOO_RELEASE_KEY_PASSWORD: ${{ secrets.SUSANOO_RELEASE_KEY_PASSWORD }}
+        run: |
+          # The host Ruby first: the cross builds use it as their baseruby.
+          [ -x runtime/ruby-host/install/bin/ruby ] ||
+            nix develop .#engine -c ./runtime/ruby-host/build.sh all
+          for abi in arm64-v8a x86_64; do
+            [ -f "runtime/ruby-android/install/$abi/lib/libruby.so" ] ||
+              ABI=$abi nix develop .#default -c ./runtime/ruby-android/build.sh all
+          done
+          nix develop .#default -c ./android/compose/build-apk.sh
+          out="susanoo-${VERSION_NAME//+/-}.apk"
+          mv android/compose/out/susanoo-compose.apk "$out"
+          sha256sum "$out" >SHA256SUMS
+          cat SHA256SUMS
+          echo "APK=$out" >>"$GITHUB_ENV"
+
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: susanoo-${{ steps.version.outputs.signing }}
+          path: |
+            ${{ env.APK }}
+            SHA256SUMS
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: susanoo-release
+          path: dist
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # The section from "## [VERSION]" up to the next "## [", without its heading.
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md >notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          {
+            echo
+            echo "### Install"
+            echo
+            echo "Download \`$(cd dist && ls -- *.apk)\` below and open it on an Android 9+ device"
+            echo "(arm64-v8a or x86_64). Check it against \`SHA256SUMS\`."
+          } >>notes.md
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          prerelease=()
+          [[ "$VERSION" == 0.* || "$VERSION" == *-* ]] && prerelease=(--prerelease)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md "${prerelease[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Susanoo $VERSION" \
+              --notes-file notes.md --verify-tag "${prerelease[@]}"
+          fi

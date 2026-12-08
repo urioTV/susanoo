@@ -1,0 +1,60 @@
+// Reference only: this file is NOT part of the Cargo workspace. See README.md.
+//! Scratch generator (NOT committed): writes the pad settings and shortcut
+//! profile with the real susanoo-core serializers, for the Kotlin compat tests.
+use std::fs;
+use std::path::PathBuf;
+
+use susanoo_core::gamepad::FreePad;
+use susanoo_core::pad_presets::PadPresets;
+use susanoo_core::pad_state::DpadStyle;
+use susanoo_core::shortcuts::Profile;
+
+fn main() {
+    let dir = PathBuf::from(std::env::args().nth(1).expect("fixture folder"));
+    fs::create_dir_all(&dir).unwrap();
+
+    // A v1 file as the app saves it: thirteen slots, one edited, non-default
+    // scale, opacity, style, and the haptic opt-out.
+    let mut presets = PadPresets::new();
+    presets.select(3);
+    presets.current_mut().dpad_x = 0.42;
+    presets.set_scale(1.25);
+    presets.set_opacity(0.4);
+    presets.dpad_style = DpadStyle::Grid;
+    presets.haptics = false;
+    presets.save(&dir.join("pad-presets-v1-rust.json")).unwrap();
+
+    // A file from before Susanoo's own slot: twelve layouts, no `hide` key.
+    // Stored's shape is private, so the top level is assembled here with the
+    // serializer of FreePad, which is what Stored holds.
+    let mut layouts: Vec<serde_json::Value> = (0..12)
+        .map(|_| serde_json::to_value(FreePad::default_landscape()).unwrap())
+        .collect();
+    let mut edited = FreePad::default_landscape();
+    edited.dpad_x = 0.42;
+    layouts[3] = serde_json::to_value(&edited).unwrap();
+    let twelve = serde_json::json!({
+        "version": 1,
+        "current": 3,
+        "presets": layouts,
+        "scale": 1.0,
+        "opacity": 0.8,
+        "dpad_style": "cross",
+        "haptics": true,
+    });
+    fs::write(
+        dir.join("pad-presets-12-slot-rust.json"),
+        serde_json::to_string_pretty(&twelve).unwrap(),
+    )
+    .unwrap();
+
+    // A per-game profile: a key with a pad button, a key kept off the bar, and
+    // a key whose name the editor lists only in its long form.
+    let mut profile = Profile::new();
+    let d = profile.add(7).expect("room");
+    profile.set_pad_button(d, Some(0));
+    let e = profile.add(8).expect("room");
+    profile.set_touch(e, false);
+    profile.add(40).expect("room");
+    profile.save(&dir.join("shortcuts-v1-rust.json")).unwrap();
+}

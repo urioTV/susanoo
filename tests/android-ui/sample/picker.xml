@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!-- A uiautomator dump of the folder picker (FolderPickerScreen). picker-refresh
+     is the planned rescan of the folder being browsed; the other tags are
+     LauncherTags.kt's. The listing is the fixture root, so no player folder is
+     named. -->
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="picker-screen" class="android.view.View" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[0,0][1080,2404]">
+    <node index="0" text="/data/user/0/dev.susanoo.app/files/android-ui/sample/games" resource-id="picker-path" class="android.view.View" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,160][1056,230]" />
+    <node index="1" text="UP" resource-id="picker-up" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,250][250,346]" />
+    <node index="2" text="REFRESH" resource-id="picker-refresh" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[270,250][540,346]" />
+    <node index="3" text="SELECT THIS FOLDER" resource-id="picker-select" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,2200][1056,2296]" />
+    <node index="4" text="" resource-id="picker-list" class="android.widget.ListView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="true" long-clickable="false" password="false" bounds="[0,360][1080,2180]">
+      <node index="0" text="Ui Fixture Alpha" resource-id="picker-folder-Ui Fixture Alpha" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,380][1056,476]" />
+      <node index="1" text="Ui Fixture Beta" resource-id="picker-folder-Ui Fixture Beta" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,500][1056,596]" />
+    </node>
+    <node index="5" text="CANCEL" resource-id="picker-cancel" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" bounds="[24,2310][1056,2400]" />
+  </node>
+</hierarchy>

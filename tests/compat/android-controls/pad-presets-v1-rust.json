@@ -1,0 +1,1172 @@
+{
+  "version": 1,
+  "current": 3,
+  "presets": [
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.42,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.913929,
+          "y": 0.435607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.913929,
+          "y": 0.300607,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.773679,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.833179,
+          "y": 0.563107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.892679,
+          "y": 0.648107,
+          "size_dp": 40.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.773679,
+          "y": 0.767107,
+          "size_dp": 100.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.879929,
+          "y": 0.826607,
+          "size_dp": 84.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.692929,
+          "y": 0.856357,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 57
+          },
+          "label": "Alt",
+          "x": 0.079,
+          "y": 0.553,
+          "size_dp": 40.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    },
+    {
+      "controls": [
+        {
+          "key": {
+            "Key": 59
+          },
+          "label": "Shift",
+          "x": 0.615,
+          "y": 0.42,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 45
+          },
+          "label": "Q",
+          "x": 0.715,
+          "y": 0.42,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 51
+          },
+          "label": "W",
+          "x": 0.815,
+          "y": 0.42,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Action": "ToggleKeyboard"
+          },
+          "label": "KEY",
+          "x": 0.915,
+          "y": 0.42,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 29
+          },
+          "label": "A",
+          "x": 0.615,
+          "y": 0.6,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 47
+          },
+          "label": "S",
+          "x": 0.715,
+          "y": 0.6,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 32
+          },
+          "label": "D",
+          "x": 0.815,
+          "y": 0.6,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Action": "ToggleFastForward"
+          },
+          "label": ">>",
+          "x": 0.915,
+          "y": 0.6,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 54
+          },
+          "label": "Z",
+          "x": 0.615,
+          "y": 0.78,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 52
+          },
+          "label": "Back",
+          "x": 0.715,
+          "y": 0.78,
+          "size_dp": 54.0
+        },
+        {
+          "key": {
+            "Key": 66
+          },
+          "label": "Enter",
+          "x": 0.815,
+          "y": 0.78,
+          "size_dp": 54.0
+        }
+      ],
+      "dpad_x": 0.155,
+      "dpad_y": 0.77,
+      "dpad_size_dp": 140.0
+    }
+  ],
+  "scale": 1.25,
+  "opacity": 0.4,
+  "dpad_style": "grid",
+  "haptics": false
+}

@@ -1,0 +1,8 @@
+RUNNER: preload.file scripts/one.rb
+RUNNER: preload.scripts 1
+RUNNER: preload.decoded ["String"]
+RUNNER: preload.helpers "undefined"
+RUNNER: preload.two scripts/two.rb
+RUNNER: preload.ran ["one", "two"]
+RUNNER: preload.section_file "000:After"
+RUNNER: end preload

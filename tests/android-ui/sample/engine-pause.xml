@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!-- A uiautomator dump of the Compose engine screen with the pause window's
+     primary page up (EngineScreen.kt at 6d780bf): Paused, and the four legacy
+     rows Continue, Controls (engine-pause-shortcuts, which opens the Controls
+     page), Hide pad / Show pad (engine-pause-toggle-pad) and Back to library.
+     The label of each row is in a child TextView, as the device draws it. -->
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="engine-root" class="android.widget.FrameLayout" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2404]">
+    <node index="0" text="" resource-id="engine-surface" class="android.view.SurfaceView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2404]" />
+    <node index="1" text="" resource-id="engine-pause" class="android.view.View" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2404]">
+      <node index="0" text="Paused" resource-id="" class="android.view.View" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[440,640][640,720]" />
+      <node index="1" text="" resource-id="engine-pause-continue" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,880][690,990]">
+        <node index="0" text="Continue" resource-id="" class="android.widget.TextView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,880][690,990]" />
+      </node>
+      <node index="9" text="" resource-id="engine-pause-shortcuts" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1010][690,1120]">
+        <node index="0" text="Controls" resource-id="" class="android.widget.TextView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1010][690,1120]" />
+      </node>
+      <node index="99" text="" resource-id="engine-pause-toggle-pad" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1140][690,1250]">
+        <node index="0" text="Hide pad" resource-id="" class="android.widget.TextView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1140][690,1250]" />
+      </node>
+      <node index="10" text="" resource-id="engine-pause-leave" class="android.widget.Button" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1270][690,1380]">
+        <node index="0" text="Back to library" resource-id="" class="android.widget.TextView" package="dev.susanoo.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[390,1270][690,1380]" />
+      </node>
+    </node>
+  </node>
+</hierarchy>

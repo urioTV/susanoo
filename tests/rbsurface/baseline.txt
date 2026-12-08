@@ -1,0 +1,1036 @@
+SURFACE: begin rgss=other 
+SURFACE: class Color < Object 
+SURFACE: ancestor Color Object 
+SURFACE: ancestor Color Kernel 
+SURFACE: ancestor Color BasicObject 
+SURFACE: imethod Color == var(1) 
+SURFACE: imethod Color === var(1) 
+SURFACE: imethod Color _dump var(1) 
+SURFACE: imethod Color alpha var(1) 
+SURFACE: imethod Color alpha= var(1) 
+SURFACE: imethod Color blue var(1) 
+SURFACE: imethod Color blue= var(1) 
+SURFACE: imethod Color eql? var(1) 
+SURFACE: imethod Color green var(1) 
+SURFACE: imethod Color green= var(1) 
+SURFACE: imethod Color inspect var(1) 
+SURFACE: imethod Color red var(1) 
+SURFACE: imethod Color red= var(1) 
+SURFACE: imethod Color set var(1) 
+SURFACE: imethod Color to_s var(1) 
+SURFACE: smethod Color _load var(1) 
+SURFACE: class Tone < Object 
+SURFACE: ancestor Tone Object 
+SURFACE: ancestor Tone Kernel 
+SURFACE: ancestor Tone BasicObject 
+SURFACE: imethod Tone == var(1) 
+SURFACE: imethod Tone === var(1) 
+SURFACE: imethod Tone _dump var(1) 
+SURFACE: imethod Tone blue var(1) 
+SURFACE: imethod Tone blue= var(1) 
+SURFACE: imethod Tone eql? var(1) 
+SURFACE: imethod Tone gray var(1) 
+SURFACE: imethod Tone gray= var(1) 
+SURFACE: imethod Tone green var(1) 
+SURFACE: imethod Tone green= var(1) 
+SURFACE: imethod Tone inspect var(1) 
+SURFACE: imethod Tone red var(1) 
+SURFACE: imethod Tone red= var(1) 
+SURFACE: imethod Tone set var(1) 
+SURFACE: imethod Tone to_s var(1) 
+SURFACE: smethod Tone _load var(1) 
+SURFACE: class Rect < Object 
+SURFACE: ancestor Rect Object 
+SURFACE: ancestor Rect Kernel 
+SURFACE: ancestor Rect BasicObject 
+SURFACE: imethod Rect == var(1) 
+SURFACE: imethod Rect === var(1) 
+SURFACE: imethod Rect _dump var(1) 
+SURFACE: imethod Rect empty var(1) 
+SURFACE: imethod Rect eql? var(1) 
+SURFACE: imethod Rect height var(1) 
+SURFACE: imethod Rect height= var(1) 
+SURFACE: imethod Rect inspect var(1) 
+SURFACE: imethod Rect set var(1) 
+SURFACE: imethod Rect to_s var(1) 
+SURFACE: imethod Rect width var(1) 
+SURFACE: imethod Rect width= var(1) 
+SURFACE: imethod Rect x var(1) 
+SURFACE: imethod Rect x= var(1) 
+SURFACE: imethod Rect y var(1) 
+SURFACE: imethod Rect y= var(1) 
+SURFACE: smethod Rect _load var(1) 
+SURFACE: class Table < Object 
+SURFACE: ancestor Table Object 
+SURFACE: ancestor Table Kernel 
+SURFACE: ancestor Table BasicObject 
+SURFACE: imethod Table [] var(1) 
+SURFACE: imethod Table []= var(1) 
+SURFACE: imethod Table _dump var(1) 
+SURFACE: imethod Table resize var(1) 
+SURFACE: imethod Table xsize var(1) 
+SURFACE: imethod Table ysize var(1) 
+SURFACE: imethod Table zsize var(1) 
+SURFACE: smethod Table _load var(1) 
+SURFACE: class Font < Object 
+SURFACE: ancestor Font Object 
+SURFACE: ancestor Font Kernel 
+SURFACE: ancestor Font BasicObject 
+SURFACE: imethod Font bold var(1) 
+SURFACE: imethod Font bold= var(1) 
+SURFACE: imethod Font color var(1) 
+SURFACE: imethod Font color= var(1) 
+SURFACE: imethod Font italic var(1) 
+SURFACE: imethod Font italic= var(1) 
+SURFACE: imethod Font name var(1) 
+SURFACE: imethod Font name= var(1) 
+SURFACE: imethod Font size var(1) 
+SURFACE: imethod Font size= var(1) 
+SURFACE: smethod Font default_bold var(1) 
+SURFACE: smethod Font default_bold= var(1) 
+SURFACE: smethod Font default_color var(1) 
+SURFACE: smethod Font default_color= var(1) 
+SURFACE: smethod Font default_italic var(1) 
+SURFACE: smethod Font default_italic= var(1) 
+SURFACE: smethod Font default_name var(1) 
+SURFACE: smethod Font default_name= var(1) 
+SURFACE: smethod Font default_size var(1) 
+SURFACE: smethod Font default_size= var(1) 
+SURFACE: smethod Font exist? var(1) 
+SURFACE: class Bitmap < Object 
+SURFACE: ancestor Bitmap Object 
+SURFACE: ancestor Bitmap Kernel 
+SURFACE: ancestor Bitmap BasicObject 
+SURFACE: imethod Bitmap _kgl_compress_alpha var(1) 
+SURFACE: imethod Bitmap _kgl_invert var(1) 
+SURFACE: imethod Bitmap _kgl_shadow_shader_h var(1) 
+SURFACE: imethod Bitmap _kgl_shadow_shader_v var(1) 
+SURFACE: imethod Bitmap _kgl_subtract_rect var(1) 
+SURFACE: imethod Bitmap add_frame var(1) 
+SURFACE: imethod Bitmap animated? var(1) 
+SURFACE: imethod Bitmap blt var(1) 
+SURFACE: imethod Bitmap blur var(1) 
+SURFACE: imethod Bitmap clear var(1) 
+SURFACE: imethod Bitmap clear_rect var(1) 
+SURFACE: imethod Bitmap current_frame var(1) 
+SURFACE: imethod Bitmap dispose var(1) 
+SURFACE: imethod Bitmap disposed? var(1) 
+SURFACE: imethod Bitmap draw_text var(1) 
+SURFACE: imethod Bitmap fill_rect var(1) 
+SURFACE: imethod Bitmap font var(1) 
+SURFACE: imethod Bitmap font= var(1) 
+SURFACE: imethod Bitmap frame_count var(1) 
+SURFACE: imethod Bitmap frame_rate var(1) 
+SURFACE: imethod Bitmap frame_rate= var(1) 
+SURFACE: imethod Bitmap get_pixel var(1) 
+SURFACE: imethod Bitmap goto_and_play var(1) 
+SURFACE: imethod Bitmap goto_and_stop var(1) 
+SURFACE: imethod Bitmap gradient_fill_rect var(1) 
+SURFACE: imethod Bitmap height var(1) 
+SURFACE: imethod Bitmap hires var(1) 
+SURFACE: imethod Bitmap hires= var(1) 
+SURFACE: imethod Bitmap hue_change var(1) 
+SURFACE: imethod Bitmap looping var(1) 
+SURFACE: imethod Bitmap looping= var(1) 
+SURFACE: imethod Bitmap mega? var(1) 
+SURFACE: imethod Bitmap next_frame var(1) 
+SURFACE: imethod Bitmap play var(1) 
+SURFACE: imethod Bitmap playing var(1) 
+SURFACE: imethod Bitmap playing= var(1) 
+SURFACE: imethod Bitmap previous_frame var(1) 
+SURFACE: imethod Bitmap radial_blur var(1) 
+SURFACE: imethod Bitmap raw_data var(1) 
+SURFACE: imethod Bitmap raw_data= var(1) 
+SURFACE: imethod Bitmap rect var(1) 
+SURFACE: imethod Bitmap remove_frame var(1) 
+SURFACE: imethod Bitmap set_pixel var(1) 
+SURFACE: imethod Bitmap snap_to_bitmap var(1) 
+SURFACE: imethod Bitmap stop var(1) 
+SURFACE: imethod Bitmap stretch_blt var(1) 
+SURFACE: imethod Bitmap text_size var(1) 
+SURFACE: imethod Bitmap to_file var(1) 
+SURFACE: imethod Bitmap width var(1) 
+SURFACE: smethod Bitmap max_size var(1) 
+SURFACE: module Graphics < - 
+SURFACE: smethod Graphics __reset__ var(1) 
+SURFACE: smethod Graphics average_frame_rate var(1) 
+SURFACE: smethod Graphics brightness var(1) 
+SURFACE: smethod Graphics brightness= var(1) 
+SURFACE: smethod Graphics center var(1) 
+SURFACE: smethod Graphics delta var(1) 
+SURFACE: smethod Graphics display_height var(1) 
+SURFACE: smethod Graphics display_width var(1) 
+SURFACE: smethod Graphics fadein var(1) 
+SURFACE: smethod Graphics fadeout var(1) 
+SURFACE: smethod Graphics fixed_aspect_ratio var(1) 
+SURFACE: smethod Graphics fixed_aspect_ratio= var(1) 
+SURFACE: smethod Graphics frame_count var(1) 
+SURFACE: smethod Graphics frame_count= var(1) 
+SURFACE: smethod Graphics frame_rate var(1) 
+SURFACE: smethod Graphics frame_rate= var(1) 
+SURFACE: smethod Graphics frame_reset var(1) 
+SURFACE: smethod Graphics frameskip var(1) 
+SURFACE: smethod Graphics frameskip= var(1) 
+SURFACE: smethod Graphics freeze var(1) 
+SURFACE: smethod Graphics fullscreen var(1) 
+SURFACE: smethod Graphics fullscreen= var(1) 
+SURFACE: smethod Graphics height var(1) 
+SURFACE: smethod Graphics integer_scaling var(1) 
+SURFACE: smethod Graphics integer_scaling= var(1) 
+SURFACE: smethod Graphics last_mile_scaling var(1) 
+SURFACE: smethod Graphics last_mile_scaling= var(1) 
+SURFACE: smethod Graphics play_movie var(1) 
+SURFACE: smethod Graphics resize_screen var(1) 
+SURFACE: smethod Graphics resize_window var(1) 
+SURFACE: smethod Graphics scale var(1) 
+SURFACE: smethod Graphics scale= var(1) 
+SURFACE: smethod Graphics screenshot var(1) 
+SURFACE: smethod Graphics show_cursor var(1) 
+SURFACE: smethod Graphics show_cursor= var(1) 
+SURFACE: smethod Graphics smooth_scaling var(1) 
+SURFACE: smethod Graphics smooth_scaling= var(1) 
+SURFACE: smethod Graphics snap_to_bitmap var(1) 
+SURFACE: smethod Graphics thread_safe var(1) 
+SURFACE: smethod Graphics thread_safe= var(1) 
+SURFACE: smethod Graphics transition var(1) 
+SURFACE: smethod Graphics update var(1) 
+SURFACE: smethod Graphics wait var(1) 
+SURFACE: smethod Graphics width var(1) 
+SURFACE: class Sprite < Object 
+SURFACE: ancestor Sprite Object 
+SURFACE: ancestor Sprite Kernel 
+SURFACE: ancestor Sprite BasicObject 
+SURFACE: imethod Sprite angle var(1) 
+SURFACE: imethod Sprite angle= var(1) 
+SURFACE: imethod Sprite bitmap var(1) 
+SURFACE: imethod Sprite bitmap= var(1) 
+SURFACE: imethod Sprite blend_type var(1) 
+SURFACE: imethod Sprite blend_type= var(1) 
+SURFACE: imethod Sprite bush_depth var(1) 
+SURFACE: imethod Sprite bush_depth= var(1) 
+SURFACE: imethod Sprite bush_opacity var(1) 
+SURFACE: imethod Sprite bush_opacity= var(1) 
+SURFACE: imethod Sprite color var(1) 
+SURFACE: imethod Sprite color= var(1) 
+SURFACE: imethod Sprite dispose var(1) 
+SURFACE: imethod Sprite disposed? var(1) 
+SURFACE: imethod Sprite flash var(1) 
+SURFACE: imethod Sprite height var(1) 
+SURFACE: imethod Sprite invert var(1) 
+SURFACE: imethod Sprite invert= var(1) 
+SURFACE: imethod Sprite mirror var(1) 
+SURFACE: imethod Sprite mirror= var(1) 
+SURFACE: imethod Sprite opacity var(1) 
+SURFACE: imethod Sprite opacity= var(1) 
+SURFACE: imethod Sprite ox var(1) 
+SURFACE: imethod Sprite ox= var(1) 
+SURFACE: imethod Sprite oy var(1) 
+SURFACE: imethod Sprite oy= var(1) 
+SURFACE: imethod Sprite pattern var(1) 
+SURFACE: imethod Sprite pattern= var(1) 
+SURFACE: imethod Sprite pattern_blend_type var(1) 
+SURFACE: imethod Sprite pattern_blend_type= var(1) 
+SURFACE: imethod Sprite pattern_opacity var(1) 
+SURFACE: imethod Sprite pattern_opacity= var(1) 
+SURFACE: imethod Sprite pattern_scroll_x var(1) 
+SURFACE: imethod Sprite pattern_scroll_x= var(1) 
+SURFACE: imethod Sprite pattern_scroll_y var(1) 
+SURFACE: imethod Sprite pattern_scroll_y= var(1) 
+SURFACE: imethod Sprite pattern_tile var(1) 
+SURFACE: imethod Sprite pattern_tile= var(1) 
+SURFACE: imethod Sprite pattern_zoom_x var(1) 
+SURFACE: imethod Sprite pattern_zoom_x= var(1) 
+SURFACE: imethod Sprite pattern_zoom_y var(1) 
+SURFACE: imethod Sprite pattern_zoom_y= var(1) 
+SURFACE: imethod Sprite src_rect var(1) 
+SURFACE: imethod Sprite src_rect= var(1) 
+SURFACE: imethod Sprite tone var(1) 
+SURFACE: imethod Sprite tone= var(1) 
+SURFACE: imethod Sprite update var(1) 
+SURFACE: imethod Sprite viewport var(1) 
+SURFACE: imethod Sprite viewport= var(1) 
+SURFACE: imethod Sprite visible var(1) 
+SURFACE: imethod Sprite visible= var(1) 
+SURFACE: imethod Sprite wave_amp var(1) 
+SURFACE: imethod Sprite wave_amp= var(1) 
+SURFACE: imethod Sprite wave_length var(1) 
+SURFACE: imethod Sprite wave_length= var(1) 
+SURFACE: imethod Sprite wave_phase var(1) 
+SURFACE: imethod Sprite wave_phase= var(1) 
+SURFACE: imethod Sprite wave_speed var(1) 
+SURFACE: imethod Sprite wave_speed= var(1) 
+SURFACE: imethod Sprite width var(1) 
+SURFACE: imethod Sprite x var(1) 
+SURFACE: imethod Sprite x= var(1) 
+SURFACE: imethod Sprite y var(1) 
+SURFACE: imethod Sprite y= var(1) 
+SURFACE: imethod Sprite z var(1) 
+SURFACE: imethod Sprite z= var(1) 
+SURFACE: imethod Sprite zoom_x var(1) 
+SURFACE: imethod Sprite zoom_x= var(1) 
+SURFACE: imethod Sprite zoom_y var(1) 
+SURFACE: imethod Sprite zoom_y= var(1) 
+SURFACE: class Plane < Object 
+SURFACE: ancestor Plane Object 
+SURFACE: ancestor Plane Kernel 
+SURFACE: ancestor Plane BasicObject 
+SURFACE: imethod Plane bitmap var(1) 
+SURFACE: imethod Plane bitmap= var(1) 
+SURFACE: imethod Plane blend_type var(1) 
+SURFACE: imethod Plane blend_type= var(1) 
+SURFACE: imethod Plane color var(1) 
+SURFACE: imethod Plane color= var(1) 
+SURFACE: imethod Plane dispose var(1) 
+SURFACE: imethod Plane disposed? var(1) 
+SURFACE: imethod Plane opacity var(1) 
+SURFACE: imethod Plane opacity= var(1) 
+SURFACE: imethod Plane ox var(1) 
+SURFACE: imethod Plane ox= var(1) 
+SURFACE: imethod Plane oy var(1) 
+SURFACE: imethod Plane oy= var(1) 
+SURFACE: imethod Plane tone var(1) 
+SURFACE: imethod Plane tone= var(1) 
+SURFACE: imethod Plane viewport var(1) 
+SURFACE: imethod Plane viewport= var(1) 
+SURFACE: imethod Plane visible var(1) 
+SURFACE: imethod Plane visible= var(1) 
+SURFACE: imethod Plane z var(1) 
+SURFACE: imethod Plane z= var(1) 
+SURFACE: imethod Plane zoom_x var(1) 
+SURFACE: imethod Plane zoom_x= var(1) 
+SURFACE: imethod Plane zoom_y var(1) 
+SURFACE: imethod Plane zoom_y= var(1) 
+SURFACE: class Viewport < Object 
+SURFACE: ancestor Viewport Object 
+SURFACE: ancestor Viewport Kernel 
+SURFACE: ancestor Viewport BasicObject 
+SURFACE: imethod Viewport color var(1) 
+SURFACE: imethod Viewport color= var(1) 
+SURFACE: imethod Viewport dispose var(1) 
+SURFACE: imethod Viewport disposed? var(1) 
+SURFACE: imethod Viewport flash var(1) 
+SURFACE: imethod Viewport ox var(1) 
+SURFACE: imethod Viewport ox= var(1) 
+SURFACE: imethod Viewport oy var(1) 
+SURFACE: imethod Viewport oy= var(1) 
+SURFACE: imethod Viewport rect var(1) 
+SURFACE: imethod Viewport rect= var(1) 
+SURFACE: imethod Viewport tone var(1) 
+SURFACE: imethod Viewport tone= var(1) 
+SURFACE: imethod Viewport update var(1) 
+SURFACE: imethod Viewport visible var(1) 
+SURFACE: imethod Viewport visible= var(1) 
+SURFACE: imethod Viewport z var(1) 
+SURFACE: imethod Viewport z= var(1) 
+SURFACE: class Window < Object 
+SURFACE: ancestor Window Object 
+SURFACE: ancestor Window Kernel 
+SURFACE: ancestor Window BasicObject 
+SURFACE: imethod Window active var(1) 
+SURFACE: imethod Window active= var(1) 
+SURFACE: imethod Window back_opacity var(1) 
+SURFACE: imethod Window back_opacity= var(1) 
+SURFACE: imethod Window contents var(1) 
+SURFACE: imethod Window contents= var(1) 
+SURFACE: imethod Window contents_opacity var(1) 
+SURFACE: imethod Window contents_opacity= var(1) 
+SURFACE: imethod Window cursor_rect var(1) 
+SURFACE: imethod Window cursor_rect= var(1) 
+SURFACE: imethod Window dispose var(1) 
+SURFACE: imethod Window disposed? var(1) 
+SURFACE: imethod Window height var(1) 
+SURFACE: imethod Window height= var(1) 
+SURFACE: imethod Window opacity var(1) 
+SURFACE: imethod Window opacity= var(1) 
+SURFACE: imethod Window ox var(1) 
+SURFACE: imethod Window ox= var(1) 
+SURFACE: imethod Window oy var(1) 
+SURFACE: imethod Window oy= var(1) 
+SURFACE: imethod Window pause var(1) 
+SURFACE: imethod Window pause= var(1) 
+SURFACE: imethod Window stretch var(1) 
+SURFACE: imethod Window stretch= var(1) 
+SURFACE: imethod Window update var(1) 
+SURFACE: imethod Window viewport var(1) 
+SURFACE: imethod Window viewport= var(1) 
+SURFACE: imethod Window visible var(1) 
+SURFACE: imethod Window visible= var(1) 
+SURFACE: imethod Window width var(1) 
+SURFACE: imethod Window width= var(1) 
+SURFACE: imethod Window windowskin var(1) 
+SURFACE: imethod Window windowskin= var(1) 
+SURFACE: imethod Window x var(1) 
+SURFACE: imethod Window x= var(1) 
+SURFACE: imethod Window y var(1) 
+SURFACE: imethod Window y= var(1) 
+SURFACE: imethod Window z var(1) 
+SURFACE: imethod Window z= var(1) 
+SURFACE: class Tilemap < Object 
+SURFACE: ancestor Tilemap Object 
+SURFACE: ancestor Tilemap Kernel 
+SURFACE: ancestor Tilemap BasicObject 
+SURFACE: imethod Tilemap autotiles var(1) 
+SURFACE: imethod Tilemap blend_type var(1) 
+SURFACE: imethod Tilemap blend_type= var(1) 
+SURFACE: imethod Tilemap color var(1) 
+SURFACE: imethod Tilemap color= var(1) 
+SURFACE: imethod Tilemap dispose var(1) 
+SURFACE: imethod Tilemap disposed? var(1) 
+SURFACE: imethod Tilemap flash_data var(1) 
+SURFACE: imethod Tilemap flash_data= var(1) 
+SURFACE: imethod Tilemap map_data var(1) 
+SURFACE: imethod Tilemap map_data= var(1) 
+SURFACE: imethod Tilemap opacity var(1) 
+SURFACE: imethod Tilemap opacity= var(1) 
+SURFACE: imethod Tilemap ox var(1) 
+SURFACE: imethod Tilemap ox= var(1) 
+SURFACE: imethod Tilemap oy var(1) 
+SURFACE: imethod Tilemap oy= var(1) 
+SURFACE: imethod Tilemap priorities var(1) 
+SURFACE: imethod Tilemap priorities= var(1) 
+SURFACE: imethod Tilemap tileset var(1) 
+SURFACE: imethod Tilemap tileset= var(1) 
+SURFACE: imethod Tilemap tone var(1) 
+SURFACE: imethod Tilemap tone= var(1) 
+SURFACE: imethod Tilemap update var(1) 
+SURFACE: imethod Tilemap viewport var(1) 
+SURFACE: imethod Tilemap visible var(1) 
+SURFACE: imethod Tilemap visible= var(1) 
+SURFACE: module Input < - 
+SURFACE: const Input A Integer 11 
+SURFACE: const Input ALT Integer 23 
+SURFACE: const Input B Integer 12 
+SURFACE: const Input C Integer 13 
+SURFACE: const Input CTRL Integer 22 
+SURFACE: const Input Controller Module 
+SURFACE: const Input DOWN Integer 2 
+SURFACE: const Input F5 Integer 25 
+SURFACE: const Input F6 Integer 26 
+SURFACE: const Input F7 Integer 27 
+SURFACE: const Input F8 Integer 28 
+SURFACE: const Input F9 Integer 29 
+SURFACE: const Input L Integer 17 
+SURFACE: const Input LEFT Integer 4 
+SURFACE: const Input MOUSELEFT Integer 38 
+SURFACE: const Input MOUSEMIDDLE Integer 39 
+SURFACE: const Input MOUSERIGHT Integer 40 
+SURFACE: const Input MOUSEX1 Integer 41 
+SURFACE: const Input MOUSEX2 Integer 42 
+SURFACE: const Input R Integer 18 
+SURFACE: const Input RIGHT Integer 6 
+SURFACE: const Input SHIFT Integer 21 
+SURFACE: const Input UP Integer 8 
+SURFACE: const Input X Integer 14 
+SURFACE: const Input Y Integer 15 
+SURFACE: const Input Z Integer 16 
+SURFACE: smethod Input clipboard var(1) 
+SURFACE: smethod Input clipboard= var(1) 
+SURFACE: smethod Input count var(1) 
+SURFACE: smethod Input delta var(1) 
+SURFACE: smethod Input dir4 var(1) 
+SURFACE: smethod Input dir8 var(1) 
+SURFACE: smethod Input gets var(1) 
+SURFACE: smethod Input mouse_in_window var(1) 
+SURFACE: smethod Input mouse_in_window? var(1) 
+SURFACE: smethod Input mouse_x var(1) 
+SURFACE: smethod Input mouse_y var(1) 
+SURFACE: smethod Input press? var(1) 
+SURFACE: smethod Input pressex? var(1) 
+SURFACE: smethod Input raw_key_states var(1) 
+SURFACE: smethod Input release? var(1) 
+SURFACE: smethod Input releaseex? var(1) 
+SURFACE: smethod Input repeat? var(1) 
+SURFACE: smethod Input repeatcount var(1) 
+SURFACE: smethod Input repeatex? var(1) 
+SURFACE: smethod Input scroll_v var(1) 
+SURFACE: smethod Input text_input var(1) 
+SURFACE: smethod Input text_input= var(1) 
+SURFACE: smethod Input time? var(1) 
+SURFACE: smethod Input timeex? var(1) 
+SURFACE: smethod Input trigger? var(1) 
+SURFACE: smethod Input triggerex? var(1) 
+SURFACE: smethod Input update var(1) 
+SURFACE: module Audio < - 
+SURFACE: smethod Audio __reset__ var(1) 
+SURFACE: smethod Audio bgm_fade var(1) 
+SURFACE: smethod Audio bgm_play var(1) 
+SURFACE: smethod Audio bgm_pos var(1) 
+SURFACE: smethod Audio bgm_set_volume var(1) 
+SURFACE: smethod Audio bgm_stop var(1) 
+SURFACE: smethod Audio bgm_volume var(1) 
+SURFACE: smethod Audio bgs_fade var(1) 
+SURFACE: smethod Audio bgs_play var(1) 
+SURFACE: smethod Audio bgs_pos var(1) 
+SURFACE: smethod Audio bgs_stop var(1) 
+SURFACE: smethod Audio me_fade var(1) 
+SURFACE: smethod Audio me_play var(1) 
+SURFACE: smethod Audio me_stop var(1) 
+SURFACE: smethod Audio se_play var(1) 
+SURFACE: smethod Audio se_stop var(1) 
+SURFACE: smethod Audio setup_midi var(1) 
+SURFACE: module RPG::Cache < - 
+SURFACE: smethod RPG::Cache animation 2 
+SURFACE: smethod RPG::Cache autotile 1 
+SURFACE: smethod RPG::Cache battleback 1 
+SURFACE: smethod RPG::Cache battler 2 
+SURFACE: smethod RPG::Cache character 2 
+SURFACE: smethod RPG::Cache clear 0 
+SURFACE: smethod RPG::Cache fog 2 
+SURFACE: smethod RPG::Cache gameover 1 
+SURFACE: smethod RPG::Cache icon 1 
+SURFACE: smethod RPG::Cache load_bitmap var(3) 
+SURFACE: smethod RPG::Cache panorama 2 
+SURFACE: smethod RPG::Cache picture 1 
+SURFACE: smethod RPG::Cache tile 3 
+SURFACE: smethod RPG::Cache tileset 1 
+SURFACE: smethod RPG::Cache title 1 
+SURFACE: smethod RPG::Cache windowskin 1 
+SURFACE: probe Color.new() Color 
+SURFACE: probe Color.new(1) ArgumentError: wrong number of arguments 
+SURFACE: probe Color.new(1,2,3,4) Color 
+SURFACE: probe Color.new(1,2,3,4,5) Color 
+SURFACE: probe Color.new(nil) TypeError: Argument 0: Expected float 
+SURFACE: probe Color.new(1.9,2.9,3.9,4.9) Array Color,Float 1.900000,Float 2.900000,Float 3.900000,Symbol,Float 4.900000,Symbol,Symbol,Symbol,Symbol 
+SURFACE: probe Color dump String "0408753a0a436f6c6f7225000000000000f03f000000000000004000000000000008400000000000001040" 
+SURFACE: probe Tone.new() Tone 
+SURFACE: probe Tone.new(1) ArgumentError: wrong number of arguments 
+SURFACE: probe Tone.new(1,2,3,4) Tone 
+SURFACE: probe Tone.new(1,2,3,4,5) Tone 
+SURFACE: probe Tone.new(nil) TypeError: Argument 0: Expected float 
+SURFACE: probe Tone.new(1.9,2.9,3.9,4.9) Array Tone,Float 1.900000,Float 2.900000,Float 3.900000,Float 4.900000,Symbol,Symbol,Symbol,Symbol,Symbol 
+SURFACE: probe Tone dump String "0408753a09546f6e6525000000000000f03f000000000000004000000000000008400000000000001040" 
+SURFACE: probe Rect.new() Rect 
+SURFACE: probe Rect.new(1) ArgumentError: wrong number of arguments 
+SURFACE: probe Rect.new(1,2,3,4) Rect 
+SURFACE: probe Rect.new(1,2,3,4,5) Rect 
+SURFACE: probe Rect.new(nil) TypeError: Argument 0: Expected fixnum 
+SURFACE: probe Rect.new(1.9,2.9,3.9,4.9) Array Rect,Symbol,Symbol,Symbol,Symbol,Symbol,Integer 1,Integer 2,Integer 3,Integer 4 
+SURFACE: probe Rect dump String "0408753a09526563741501000000020000000300000004000000" 
+SURFACE: probe Table.new(2,3) [2, 3, 1, 0] 
+SURFACE: probe Table.new(2,3,4) Array Integer 2,Integer 3,Integer 4 
+SURFACE: probe Table.new() ArgumentError: wrong number of arguments (given 0, expected 1..3) 
+SURFACE: probe Table#[] -1 nil 
+SURFACE: probe Table#[] out nil 
+SURFACE: probe Table#[]= nil TypeError: no implicit conversion from nil to integer 
+SURFACE: probe Table#resize(1) Array Integer 1,Integer 1,Integer 1 
+SURFACE: probe Table dump String "0408753a0a5461626c65250200000002000000030000000100000006000000feff0000000000000000ff7f" 
+SURFACE: probe Table load Integer 3 
+SURFACE: probe Bitmap new ArgumentError: wrong number of arguments 
+SURFACE: probe Font new Font 
+SURFACE: probe Font dispose NoMethodError: undefined method `dispose' for #<Font:0x00007ffff0861e40> 
+SURFACE: probe Font disposed? NoMethodError: undefined method `disposed?' for #<Font:0x00007ffff0861e40> 
+SURFACE: probe Font dispose twice NoMethodError: undefined method `dispose' for #<Font:0x00007ffff0861e40> 
+SURFACE: probe Font after dispose NoMethodError: undefined method `disposed?' for #<Font:0x00007ffff0861e40> 
+SURFACE: probe Sprite new Sprite 
+SURFACE: probe Sprite dispose nil 
+SURFACE: probe Sprite disposed? true 
+SURFACE: probe Sprite dispose twice nil 
+SURFACE: probe Sprite after dispose true 
+SURFACE: probe Plane new Plane 
+SURFACE: probe Plane dispose nil 
+SURFACE: probe Plane disposed? true 
+SURFACE: probe Plane dispose twice nil 
+SURFACE: probe Plane after dispose true 
+SURFACE: probe Viewport new ArgumentError: wrong number of arguments 
+SURFACE: probe Window new Window 
+SURFACE: probe Window dispose nil 
+SURFACE: probe Window disposed? true 
+SURFACE: probe Window dispose twice nil 
+SURFACE: probe Window after dispose true 
+SURFACE: probe Tilemap new Tilemap 
+SURFACE: probe Tilemap dispose nil 
+SURFACE: probe Tilemap disposed? true 
+SURFACE: probe Tilemap dispose twice nil 
+SURFACE: probe Tilemap after dispose true 
+SURFACE: probe Viewport dispose children [true, true, true, true, false] 
+SURFACE: probe Sprite.new #<Sprite:0x> 
+SURFACE: probe Sprite#angle String "Float 0.000000" 
+SURFACE: probe Sprite#bitmap String "nil" 
+SURFACE: probe Sprite#blend_type String "Integer 0" 
+SURFACE: probe Sprite#bush_depth String "Integer 0" 
+SURFACE: probe Sprite#bush_opacity String "Integer 128" 
+SURFACE: probe Sprite#color String "Color" 
+SURFACE: probe Sprite#flash ArgumentError: wrong number of arguments 
+SURFACE: probe Sprite#height String "Integer 0" 
+SURFACE: probe Sprite#invert String "false" 
+SURFACE: probe Sprite#mirror String "false" 
+SURFACE: probe Sprite#opacity String "Integer 255" 
+SURFACE: probe Sprite#ox String "Integer 0" 
+SURFACE: probe Sprite#oy String "Integer 0" 
+SURFACE: probe Sprite#pattern String "nil" 
+SURFACE: probe Sprite#pattern_blend_type String "Integer 0" 
+SURFACE: probe Sprite#pattern_opacity String "Integer 255" 
+SURFACE: probe Sprite#pattern_scroll_x String "Integer 0" 
+SURFACE: probe Sprite#pattern_scroll_y String "Integer 0" 
+SURFACE: probe Sprite#pattern_tile String "true" 
+SURFACE: probe Sprite#pattern_zoom_x String "Float 1.000000" 
+SURFACE: probe Sprite#pattern_zoom_y String "Float 1.000000" 
+SURFACE: probe Sprite#src_rect String "Rect" 
+SURFACE: probe Sprite#tone String "Tone" 
+SURFACE: probe Sprite#update String "nil" 
+SURFACE: probe Sprite#viewport String "nil" 
+SURFACE: probe Sprite#visible String "true" 
+SURFACE: probe Sprite#wave_amp String "Integer 0" 
+SURFACE: probe Sprite#wave_length String "Integer 180" 
+SURFACE: probe Sprite#wave_phase String "Float 2.000000" 
+SURFACE: probe Sprite#wave_speed String "Integer 360" 
+SURFACE: probe Sprite#width String "Integer 0" 
+SURFACE: probe Sprite#x String "Integer 0" 
+SURFACE: probe Sprite#y String "Integer 0" 
+SURFACE: probe Sprite#z String "Integer 0" 
+SURFACE: probe Sprite#zoom_x String "Float 1.000000" 
+SURFACE: probe Sprite#zoom_y String "Float 1.000000" 
+SURFACE: probe Sprite#opacity= String "Integer 128" 
+SURFACE: probe Sprite#z= String "Integer 7" 
+SURFACE: probe Sprite#visible= String "false" 
+SURFACE: probe Sprite#zoom_x= String "Float 2.000000" 
+SURFACE: probe Sprite#zoom_y= String "Float 0.500000" 
+SURFACE: probe Sprite#angle= String "Float 45.000000" 
+SURFACE: probe Sprite#mirror= String "true" 
+SURFACE: probe Sprite#bush_depth= String "Integer 3" 
+SURFACE: probe Sprite#ox= String "Integer 5" 
+SURFACE: probe Sprite#oy= String "Integer 6" 
+SURFACE: probe Sprite#src_rect= String "Rect" 
+SURFACE: probe Sprite#tone= String "Tone" 
+SURFACE: probe Viewport.new ArgumentError: wrong number of arguments 
+SURFACE: probe Plane.new #<Plane:0x> 
+SURFACE: probe Plane#bitmap String "nil" 
+SURFACE: probe Plane#blend_type String "Integer 0" 
+SURFACE: probe Plane#color String "Color" 
+SURFACE: probe Plane#opacity String "Integer 255" 
+SURFACE: probe Plane#ox String "Integer 0" 
+SURFACE: probe Plane#oy String "Integer 0" 
+SURFACE: probe Plane#tone String "Tone" 
+SURFACE: probe Plane#viewport String "nil" 
+SURFACE: probe Plane#visible String "true" 
+SURFACE: probe Plane#z String "Integer 0" 
+SURFACE: probe Plane#zoom_x String "Float 1.000000" 
+SURFACE: probe Plane#zoom_y String "Float 1.000000" 
+SURFACE: probe Window.new TypeError: Can't convert Integer into Viewport 
+SURFACE: probe Tilemap.new #<Tilemap:0x> 
+SURFACE: probe Tilemap#autotiles String "TilemapAutotiles" 
+SURFACE: probe Tilemap#blend_type String "Integer 1" 
+SURFACE: probe Tilemap#color String "Color" 
+SURFACE: probe Tilemap#flash_data String "nil" 
+SURFACE: probe Tilemap#map_data String "nil" 
+SURFACE: probe Tilemap#opacity String "Integer 255" 
+SURFACE: probe Tilemap#ox String "Integer 0" 
+SURFACE: probe Tilemap#oy String "Integer 0" 
+SURFACE: probe Tilemap#priorities String "nil" 
+SURFACE: probe Tilemap#tileset String "nil" 
+SURFACE: probe Tilemap#tone String "Tone" 
+SURFACE: probe Tilemap#update String "nil" 
+SURFACE: probe Tilemap#viewport String "nil" 
+SURFACE: probe Tilemap#visible String "true" 
+SURFACE: probe Bitmap.new(8,4) MKXPError: Failed to allocate bitmap 
+SURFACE: probe Font.new Font 
+SURFACE: probe Font.new('Arial', 24) Array String "Arial",Integer 24 
+SURFACE: probe Font.default_name String "String \"Arial\"" 
+SURFACE: probe Font.default_size String "Integer 22" 
+SURFACE: probe Font.exist? String "false" 
+SURFACE: probe Font.exist? unknown String "false" 
+SURFACE: probe Font#name String "String \"Arial\"" 
+SURFACE: probe Font#name= String "String \"Arial\"" 
+SURFACE: probe Font#size String "Integer 22" 
+SURFACE: probe Font#size= String "Integer 32" 
+SURFACE: probe Font#bold String "false" 
+SURFACE: probe Font#bold= String "true" 
+SURFACE: probe Font#italic String "false" 
+SURFACE: probe Font#italic= String "true" 
+SURFACE: probe Font#outline NoMethodError: undefined method `outline' for #<Font:0x00007ffff0884dc8> 
+SURFACE: probe Font#shadow NoMethodError: undefined method `shadow' for #<Font:0x00007ffff0884dc8> 
+SURFACE: probe Font#color String "Color" 
+SURFACE: probe Font#color= String "Color" 
+SURFACE: class FileInt < IO 
+SURFACE: ancestor FileInt IO 
+SURFACE: ancestor FileInt File::Constants 
+SURFACE: ancestor FileInt Enumerable 
+SURFACE: ancestor FileInt Object 
+SURFACE: ancestor FileInt Kernel 
+SURFACE: ancestor FileInt BasicObject 
+SURFACE: imethod FileInt binmode var(1) 
+SURFACE: imethod FileInt close var(1) 
+SURFACE: imethod FileInt getbyte var(1) 
+SURFACE: imethod FileInt read var(1) 
+SURFACE: missing FileInt::Stat NameError 
+SURFACE: missing FileInt::Constants NameError 
+SURFACE: probe FileInt.new('x') TypeError: no implicit conversion of String into Integer 
+SURFACE: probe FileInt.open nofile TypeError: no implicit conversion of String into Integer 
+SURFACE: probe load_data nofile Errno::ENOENT: No such file or directory - /tmp/no-such-file-xyz 
+SURFACE: probe save_data Integer 16 
+SURFACE: probe load_data roundtrip Errno::ENOENT: No such file or directory - /tmp/susanoo-surface-save.bin 
+SURFACE: probe Marshal.load bad TypeError: incompatible marshal file format (can't be read)
+SURFACE: probe f.write/read Array String "abc123",nil,Integer 6,true,Integer 6 
+SURFACE: probe f.seek Array String "bc",Integer 3 
+SURFACE: probe File.delete Integer 1 
+SURFACE: module HTTPLite < - 
+SURFACE: const HTTPLite JSON Module 
+SURFACE: smethod HTTPLite get var(1) 
+SURFACE: smethod HTTPLite post var(1) 
+SURFACE: smethod HTTPLite post_body var(1) 
+SURFACE: module HTTPLite::JSON < - 
+SURFACE: smethod HTTPLite::JSON parse var(1) 
+SURFACE: smethod HTTPLite::JSON stringify var(1) 
+SURFACE: probe HTTPLite.get no network MKXPError: Failed to GET http://127.0.0.1:1/nothing (io: Connection refused (os error 111)) 
+SURFACE: probe HTTPLite.get bad url MKXPError: Failed to GET not a url (http: invalid uri character) 
+SURFACE: probe HTTPLite.post bad TypeError: wrong argument type String (expected Hash) 
+SURFACE: class MiniFFI < Object 
+SURFACE: ancestor MiniFFI Object 
+SURFACE: ancestor MiniFFI Kernel 
+SURFACE: ancestor MiniFFI BasicObject 
+SURFACE: imethod MiniFFI Call var(1) 
+SURFACE: imethod MiniFFI call var(1) 
+SURFACE: probe Win32API.new('libc.so.6', 'strlen', 'p', 'i') MiniFFI 
+SURFACE: probe Win32API.new() ArgumentError: wrong number of arguments (given 0, expected 2..4) 
+SURFACE: probe Win32API.new 1 arg ArgumentError: wrong number of arguments (given 1, expected 2..4) 
+SURFACE: probe Win32API#call Integer 6 
+SURFACE: probe Win32API#call argc RuntimeError: wrong number of parameters: expected 1, got 0 
+SURFACE: probe Win32API missing symbol RuntimeError: /nix/store/pqyiidz5mi73wv5f91d48s9plcqyj5bz-glibc-2.44-57/lib/libc.so.6: undefined symbol: no_such_symbol_xyz 
+SURFACE: module System < - 
+SURFACE: const System VERSION String "2.4.2/4dcc8ea" 
+SURFACE: smethod System data_directory var(1) 
+SURFACE: smethod System default_font_family= var(1) 
+SURFACE: smethod System delta var(1) 
+SURFACE: smethod System desensitize var(1) 
+SURFACE: smethod System file_exist? var(1) 
+SURFACE: smethod System game_title var(1) 
+SURFACE: smethod System is_bsd? var(1) 
+SURFACE: smethod System is_linux? var(1) 
+SURFACE: smethod System is_mac? var(1) 
+SURFACE: smethod System is_really_bsd? var(1) 
+SURFACE: smethod System is_really_linux? var(1) 
+SURFACE: smethod System is_really_mac? var(1) 
+SURFACE: smethod System is_really_windows? var(1) 
+SURFACE: smethod System is_rosetta? var(1) 
+SURFACE: smethod System is_windows? var(1) 
+SURFACE: smethod System is_wine? var(1) 
+SURFACE: smethod System launch var(1) 
+SURFACE: smethod System memory var(1) 
+SURFACE: smethod System mount var(1) 
+SURFACE: smethod System nproc var(1) 
+SURFACE: smethod System parse_csv var(1) 
+SURFACE: smethod System platform var(1) 
+SURFACE: smethod System power_state var(1) 
+SURFACE: smethod System puts var(1) 
+SURFACE: smethod System reload_cache var(1) 
+SURFACE: smethod System set_window_title var(1) 
+SURFACE: smethod System show_settings var(1) 
+SURFACE: smethod System unmount var(1) 
+SURFACE: smethod System uptime var(1) 
+SURFACE: smethod System user_language var(1) 
+SURFACE: smethod System user_name var(1) 
+SURFACE: smethod System window_title var(1) 
+SURFACE: smethod System window_title= var(1) 
+SURFACE: module CFG < - 
+SURFACE: smethod CFG [] var(1) 
+SURFACE: smethod CFG []= var(1) 
+SURFACE: smethod CFG to_hash var(1) 
+SURFACE: module Kernel < - 
+SURFACE: imethod Kernel !~ 1 
+SURFACE: imethod Kernel <=> 1 
+SURFACE: imethod Kernel === 1 
+SURFACE: imethod Kernel =~ 1 
+SURFACE: imethod Kernel class 0 
+SURFACE: imethod Kernel clone var(1) 
+SURFACE: imethod Kernel define_singleton_method var(1) 
+SURFACE: imethod Kernel display var(1) 
+SURFACE: imethod Kernel dup 0 
+SURFACE: imethod Kernel enum_for var(1) 
+SURFACE: imethod Kernel eql? 1 
+SURFACE: imethod Kernel extend var(1) 
+SURFACE: imethod Kernel freeze 0 
+SURFACE: imethod Kernel frozen? 0 
+SURFACE: imethod Kernel hash 0 
+SURFACE: imethod Kernel inspect 0 
+SURFACE: imethod Kernel instance_of? 1 
+SURFACE: imethod Kernel instance_variable_defined? 1 
+SURFACE: imethod Kernel instance_variable_get 1 
+SURFACE: imethod Kernel instance_variable_set 2 
+SURFACE: imethod Kernel instance_variables 0 
+SURFACE: imethod Kernel is_a? 1 
+SURFACE: imethod Kernel itself 0 
+SURFACE: imethod Kernel kind_of? 1 
+SURFACE: imethod Kernel method 1 
+SURFACE: imethod Kernel methods var(1) 
+SURFACE: imethod Kernel nil? 0 
+SURFACE: imethod Kernel object_id 0 
+SURFACE: imethod Kernel private_methods var(1) 
+SURFACE: imethod Kernel protected_methods var(1) 
+SURFACE: imethod Kernel public_method 1 
+SURFACE: imethod Kernel public_methods var(1) 
+SURFACE: imethod Kernel public_send var(1) 
+SURFACE: imethod Kernel remove_instance_variable 1 
+SURFACE: imethod Kernel respond_to? var(1) 
+SURFACE: imethod Kernel send var(1) 
+SURFACE: imethod Kernel singleton_class 0 
+SURFACE: imethod Kernel singleton_method 1 
+SURFACE: imethod Kernel singleton_methods var(1) 
+SURFACE: imethod Kernel taint 0 
+SURFACE: imethod Kernel tainted? 0 
+SURFACE: imethod Kernel tap 0 
+SURFACE: imethod Kernel then 0 
+SURFACE: imethod Kernel to_enum var(1) 
+SURFACE: imethod Kernel to_s 0 
+SURFACE: imethod Kernel trust 0 
+SURFACE: imethod Kernel untaint 0 
+SURFACE: imethod Kernel untrust 0 
+SURFACE: imethod Kernel untrusted? 0 
+SURFACE: imethod Kernel yield_self 0 
+SURFACE: smethod Kernel Array 1 
+SURFACE: smethod Kernel Complex var(1) 
+SURFACE: smethod Kernel Float var(2) 
+SURFACE: smethod Kernel Hash 1 
+SURFACE: smethod Kernel Integer var(1) 
+SURFACE: smethod Kernel Rational var(1) 
+SURFACE: smethod Kernel String 1 
+SURFACE: smethod Kernel __callee__ 0 
+SURFACE: smethod Kernel __dir__ 0 
+SURFACE: smethod Kernel __method__ 0 
+SURFACE: smethod Kernel _mkxp_kernel_caller_alias var(1) 
+SURFACE: smethod Kernel ` 1 
+SURFACE: smethod Kernel abort var(1) 
+SURFACE: smethod Kernel at_exit 0 
+SURFACE: smethod Kernel autoload 2 
+SURFACE: smethod Kernel autoload? var(1) 
+SURFACE: smethod Kernel binding 0 
+SURFACE: smethod Kernel block_given? 0 
+SURFACE: smethod Kernel caller var(1) 
+SURFACE: smethod Kernel caller_locations var(1) 
+SURFACE: smethod Kernel catch var(1) 
+SURFACE: smethod Kernel eval var(1) 
+SURFACE: smethod Kernel exec var(1) 
+SURFACE: smethod Kernel exit var(1) 
+SURFACE: smethod Kernel exit! var(1) 
+SURFACE: smethod Kernel fail var(1) 
+SURFACE: smethod Kernel fork 0 
+SURFACE: smethod Kernel format var(1) 
+SURFACE: smethod Kernel gets var(1) 
+SURFACE: smethod Kernel global_variables 0 
+SURFACE: smethod Kernel iterator? 0 
+SURFACE: smethod Kernel lambda 0 
+SURFACE: smethod Kernel load var(1) 
+SURFACE: smethod Kernel load_data var(1) 
+SURFACE: smethod Kernel local_variables 0 
+SURFACE: smethod Kernel loop 0 
+SURFACE: smethod Kernel open var(1) 
+SURFACE: smethod Kernel p var(1) 
+SURFACE: smethod Kernel print var(1) 
+SURFACE: smethod Kernel printf var(1) 
+SURFACE: smethod Kernel proc 0 
+SURFACE: smethod Kernel putc 1 
+SURFACE: smethod Kernel puts var(1) 
+SURFACE: smethod Kernel raise var(1) 
+SURFACE: smethod Kernel rand var(1) 
+SURFACE: smethod Kernel readline var(1) 
+SURFACE: smethod Kernel readlines var(1) 
+SURFACE: smethod Kernel require 1 
+SURFACE: smethod Kernel require_relative 1 
+SURFACE: smethod Kernel save_data var(1) 
+SURFACE: smethod Kernel select var(1) 
+SURFACE: smethod Kernel set_trace_func 1 
+SURFACE: smethod Kernel sleep var(1) 
+SURFACE: smethod Kernel spawn var(1) 
+SURFACE: smethod Kernel sprintf var(1) 
+SURFACE: smethod Kernel srand var(1) 
+SURFACE: smethod Kernel syscall var(1) 
+SURFACE: smethod Kernel system var(1) 
+SURFACE: smethod Kernel test var(1) 
+SURFACE: smethod Kernel throw var(1) 
+SURFACE: smethod Kernel trace_var var(1) 
+SURFACE: smethod Kernel trap var(1) 
+SURFACE: smethod Kernel untrace_var var(1) 
+SURFACE: smethod Kernel warn var(3) 
+SURFACE: class String < Object 
+SURFACE: ancestor String Comparable 
+SURFACE: ancestor String Object 
+SURFACE: ancestor String Kernel 
+SURFACE: ancestor String BasicObject 
+SURFACE: imethod String % 1 
+SURFACE: imethod String * 1 
+SURFACE: imethod String + 1 
+SURFACE: imethod String +@ 0 
+SURFACE: imethod String -@ 0 
+SURFACE: imethod String << 1 
+SURFACE: imethod String <=> 1 
+SURFACE: imethod String == 1 
+SURFACE: imethod String === 1 
+SURFACE: imethod String =~ 1 
+SURFACE: imethod String [] var(1) 
+SURFACE: imethod String []= var(1) 
+SURFACE: imethod String ascii_only? 0 
+SURFACE: imethod String b 0 
+SURFACE: imethod String bytes 0 
+SURFACE: imethod String bytesize 0 
+SURFACE: imethod String byteslice var(1) 
+SURFACE: imethod String capitalize var(1) 
+SURFACE: imethod String capitalize! var(1) 
+SURFACE: imethod String casecmp 1 
+SURFACE: imethod String casecmp? 1 
+SURFACE: imethod String center var(1) 
+SURFACE: imethod String chars 0 
+SURFACE: imethod String chomp var(1) 
+SURFACE: imethod String chomp! var(1) 
+SURFACE: imethod String chop 0 
+SURFACE: imethod String chop! 0 
+SURFACE: imethod String chr 0 
+SURFACE: imethod String clear 0 
+SURFACE: imethod String codepoints 0 
+SURFACE: imethod String concat var(1) 
+SURFACE: imethod String count var(1) 
+SURFACE: imethod String crypt 1 
+SURFACE: imethod String delete var(1) 
+SURFACE: imethod String delete! var(1) 
+SURFACE: imethod String delete_prefix 1 
+SURFACE: imethod String delete_prefix! 1 
+SURFACE: imethod String delete_suffix 1 
+SURFACE: imethod String delete_suffix! 1 
+SURFACE: imethod String downcase var(1) 
+SURFACE: imethod String downcase! var(1) 
+SURFACE: imethod String dump 0 
+SURFACE: imethod String each_byte 0 
+SURFACE: imethod String each_char 0 
+SURFACE: imethod String each_codepoint 0 
+SURFACE: imethod String each_grapheme_cluster 0 
+SURFACE: imethod String each_line var(1) 
+SURFACE: imethod String empty? 0 
+SURFACE: imethod String encode var(1) 
+SURFACE: imethod String encode! var(1) 
+SURFACE: imethod String encoding 0 
+SURFACE: imethod String end_with? var(1) 
+SURFACE: imethod String eql? 1 
+SURFACE: imethod String force_encoding 1 
+SURFACE: imethod String freeze 0 
+SURFACE: imethod String getbyte 1 
+SURFACE: imethod String grapheme_clusters 0 
+SURFACE: imethod String gsub var(1) 
+SURFACE: imethod String gsub! var(1) 
+SURFACE: imethod String hash 0 
+SURFACE: imethod String hex 0 
+SURFACE: imethod String include? 1 
+SURFACE: imethod String index var(1) 
+SURFACE: imethod String insert 2 
+SURFACE: imethod String inspect 0 
+SURFACE: imethod String intern 0 
+SURFACE: imethod String length 0 
+SURFACE: imethod String lines var(1) 
+SURFACE: imethod String ljust var(1) 
+SURFACE: imethod String lstrip 0 
+SURFACE: imethod String lstrip! 0 
+SURFACE: imethod String match var(1) 
+SURFACE: imethod String match? var(1) 
+SURFACE: imethod String next 0 
+SURFACE: imethod String next! 0 
+SURFACE: imethod String oct 0 
+SURFACE: imethod String ord 0 
+SURFACE: imethod String partition 1 
+SURFACE: imethod String prepend var(1) 
+SURFACE: imethod String replace 1 
+SURFACE: imethod String reverse 0 
+SURFACE: imethod String reverse! 0 
+SURFACE: imethod String rindex var(1) 
+SURFACE: imethod String rjust var(1) 
+SURFACE: imethod String rpartition 1 
+SURFACE: imethod String rstrip 0 
+SURFACE: imethod String rstrip! 0 
+SURFACE: imethod String scan 1 
+SURFACE: imethod String scrub var(1) 
+SURFACE: imethod String scrub! var(1) 
+SURFACE: imethod String setbyte 2 
+SURFACE: imethod String size 0 
+SURFACE: imethod String slice var(1) 
+SURFACE: imethod String slice! var(1) 
+SURFACE: imethod String split var(1) 
+SURFACE: imethod String squeeze var(1) 
+SURFACE: imethod String squeeze! var(1) 
+SURFACE: imethod String start_with? var(1) 
+SURFACE: imethod String strip 0 
+SURFACE: imethod String strip! 0 
+SURFACE: imethod String sub var(1) 
+SURFACE: imethod String sub! var(1) 
+SURFACE: imethod String succ 0 
+SURFACE: imethod String succ! 0 
+SURFACE: imethod String sum var(1) 
+SURFACE: imethod String swapcase var(1) 
+SURFACE: imethod String swapcase! var(1) 
+SURFACE: imethod String to_c 0 
+SURFACE: imethod String to_f 0 
+SURFACE: imethod String to_i var(1) 
+SURFACE: imethod String to_r 0 
+SURFACE: imethod String to_s 0 
+SURFACE: imethod String to_str 0 
+SURFACE: imethod String to_sym 0 
+SURFACE: imethod String to_utf8 var(1) 
+SURFACE: imethod String to_utf8! var(1) 
+SURFACE: imethod String tr 2 
+SURFACE: imethod String tr! 2 
+SURFACE: imethod String tr_s 2 
+SURFACE: imethod String tr_s! 2 
+SURFACE: imethod String undump 0 
+SURFACE: imethod String unicode_normalize var(1) 
+SURFACE: imethod String unicode_normalize! var(1) 
+SURFACE: imethod String unicode_normalized? var(1) 
+SURFACE: imethod String unpack var(2) 
+SURFACE: imethod String unpack1 var(2) 
+SURFACE: imethod String upcase var(1) 
+SURFACE: imethod String upcase! var(1) 
+SURFACE: imethod String upto var(1) 
+SURFACE: imethod String valid_encoding? 0 
+SURFACE: smethod String try_convert 1 
+SURFACE: probe System.platform String "Linux" 
+SURFACE: probe System.data_directory String "<xdg>/Susanoo Surface/" 
+SURFACE: probe System.window_title String "Susanoo Surface" 
+SURFACE: probe System.window_title= String "surface probe" 
+SURFACE: probe System.file_exist? yes true 
+SURFACE: probe System.file_exist? no false 
+SURFACE: probe System.user_language String "pl_PL" 
+SURFACE: probe System.user_name String "urio" 
+SURFACE: probe System.game_title String "Susanoo Surface" 
+SURFACE: probe System.nproc Integer 8 
+SURFACE: probe System.memory Integer 31397 
+SURFACE: probe System.power_state Hash 
+SURFACE: probe System.delta String "Float" 
+SURFACE: probe System.is_linux? true 
+SURFACE: probe System.is_windows? false 
+SURFACE: probe System.is_mac? false 
+SURFACE: probe System.desensitize String "abcd" 
+SURFACE: probe System.parse_csv Array Array String "a",String "b",Array String "1",String "2" 
+SURFACE: probe System.mount no-such PHYSFSError: Failed to mount /tmp/no-such-root-xyz (not found) 
+SURFACE: probe System.unmount unknown PHYSFSError: Failed to unmount /tmp/no-such-root-xyz (not found) 
+SURFACE: probe System.reload_cache nil 
+SURFACE: probe System.VERSION String "2.4.2" 
+SURFACE: probe CFG missing key String "nil" 
+SURFACE: probe CFG keys String "BGMTrackCount,JITEnable,JITMaxCache,JITMinCalls,JITVerboseLevel,RTP,SESourceCount,YJITEnable,allowSymlinks,anyAltToggleFS,atlasScalingFactor,bicubicSharpness,bindingNames,bitmapSmoothScaling,bitmapSmoothScalingDown,customScript,dataPathApp,dataPathOrg,debugMode,defScreenH,defScreenW,displayFPS,dumpAtlas,enableBlitting,enableHires,enableReset,enableSettings,execName,fixedAspectRatio,fixedFramerate,fontHeightReporting,fontHinting,fontKerning,fontOutlineCrop,fontScale,fontSub,frameSkip,framebufferScalingFactor,fullscreen,gameFolder,iconPath,integerScalingActive,integerScalingLastMile,maxTextureSize,midiChorus,midiReverb,midiSoundFont,patches,pathCache,postloadScript,preloadScript,printFPS,renderer,rgssVersion,rubyLoadpath,smoothScaling,smoothScalingDown,smoothScalingMipmaps,solidFonts,subImageFix,susanooDataPath,syncToRefreshrate,textureScalingFactor,useScriptNames,vsync,winResizable,windowTitle" 
+SURFACE: probe CFG rgss_version String "nil" 
+SURFACE: probe CFG set/get Float 42.000000 
+SURFACE: probe CFG [] arity ArgumentError: wrong number of arguments (given 0, expected 1) 
+SURFACE: probe String#to_utf8 ok String "abc" 
+SURFACE: probe String#to_utf8 invalid String "" 
+SURFACE: probe String#to_utf8! String "ÿ" 
+SURFACE: probe globals [nil, nil, nil, nil] 
+SURFACE: probe Graphics.frame_rate Integer 40 
+SURFACE: probe Graphics.width/height Array Integer 640,Integer 480 
+SURFACE: probe Graphics.frame_count String "Integer" 
+SURFACE: probe Graphics.brightness Integer 255 
+SURFACE: probe Graphics.brightness= Integer 255 
+SURFACE: probe Graphics.brightness= clamp Integer 0 
+SURFACE: probe Graphics.frame_rate= Integer 40 
+SURFACE: probe Graphics.average_frame_rate String "Float" 
+SURFACE: probe Graphics.delta String "Float" 
+SURFACE: probe Graphics.update(2) nil 
+SURFACE: probe Input.dir4 Integer 0 
+SURFACE: probe Input.dir8 Integer 0 
+SURFACE: probe Input.press? Array false,false,false 
+SURFACE: probe Input.trigger? false 
+SURFACE: probe Input.repeat? false 
+SURFACE: probe Input.press? bad false 
+SURFACE: probe Input.update nil 
+SURFACE: probe Input constants String "[2, 4, 6, 8, 11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 25, 26, 27, 28, 29]" 
+SURFACE: probe Audio.bgm_pos Float 0.000000 
+SURFACE: probe Audio.bgm_play missing Errno::ENOENT: No such file or directory - Audio/BGM/no-such-file-xyz 
+SURFACE: probe Audio.bgs_play missing Errno::ENOENT: No such file or directory - Audio/BGS/no-such-file-xyz 
+SURFACE: probe Audio.se_play missing Errno::ENOENT: No such file or directory - Audio/SE/no-such-file-xyz 
+SURFACE: probe Audio.me_play missing Errno::ENOENT: No such file or directory - Audio/ME/no-such-file-xyz 
+SURFACE: probe Audio.bgm_play arity ArgumentError: wrong number of arguments 
+SURFACE: probe Audio.setup_midi String "NilClass" 
+SURFACE: probe Audio.bgm_stop nil 
+SURFACE: end 

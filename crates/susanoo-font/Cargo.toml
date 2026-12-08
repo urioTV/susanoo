@@ -1,0 +1,13 @@
+[package]
+name = "susanoo-font"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Text rasterisation in Rust: the font backend the engine draws text with, laid out as SDL_ttf lays it out"
+
+[dependencies]
+ab_glyph = "0.2"
+thiserror.workspace = true

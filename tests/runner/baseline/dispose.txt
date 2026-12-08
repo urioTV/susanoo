@@ -1,0 +1,13 @@
+RUNNER: dispose.children [false, false, false, false]
+RUNNER: dispose.cascade [true, true, true, true]
+RUNNER: dispose.screen [true, false]
+RUNNER: dispose.left [true, false, true, true]
+RUNNER: dispose.moved [false, true, false]
+RUNNER: dispose.moved_cascade [true, true]
+RUNNER: dispose.twice [true, true]
+RUNNER: dispose.child_after [true, true]
+RUNNER: dispose.allocated [true, true]
+RUNNER: dispose.reset.before [false, false, false]
+RUNNER: dispose.reset.after [true, true, true]
+RUNNER: dispose.reset.new false
+RUNNER: end dispose

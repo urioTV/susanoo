@@ -1,0 +1,7 @@
+RUNNER: custom.file scripts/custom.rb
+RUNNER: custom.self nil
+RUNNER: custom.scripts "undefined"
+RUNNER: custom.helpers "undefined"
+RUNNER: custom.kernel [nil, nil, "method", "method"]
+RUNNER: custom.reset "constant"
+RUNNER: end custom

@@ -1,0 +1,11 @@
+[package]
+name = "rmarshal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Ruby Marshal 4.8 parser (reads .rxdata / .rvdata)"
+
+[dependencies]

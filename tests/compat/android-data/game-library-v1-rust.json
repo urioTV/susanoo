@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "994150336491d8e5",
+      "path": "/storage/emulated/0/Games/Alfa",
+      "title": "Alfa Title",
+      "executable": "/storage/emulated/0/Games/Alfa/Game.exe",
+      "icon": "/data/susanoo/icons/alfa.png",
+      "cover": "/data/susanoo/covers/alfa.png",
+      "engine": "rgss1",
+      "version_id": -42,
+      "saves": 3,
+      "last_modified": 1700000000,
+      "runtime": "ruby18",
+      "favorite": true,
+      "last_played": 1700000500,
+      "manual_order": 0
+    },
+    {
+      "id": "2d8bd54c3d0259f3",
+      "path": "/storage/emulated/0/Games/Beta",
+      "title": "",
+      "engine": "rgss3",
+      "version_id": null,
+      "saves": 0,
+      "last_modified": null,
+      "runtime": "auto",
+      "favorite": false,
+      "manual_order": 1
+    }
+  ]
+}

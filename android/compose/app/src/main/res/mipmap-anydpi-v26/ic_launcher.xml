@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Full-bleed art, with extra pixels for Android's mask and animation. -->
+    <background android:drawable="@drawable/ic_launcher_artwork" />
+    <foreground android:drawable="@android:color/transparent" />
+</adaptive-icon>

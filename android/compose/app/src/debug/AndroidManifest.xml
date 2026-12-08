@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only test hooks. Release builds never see this file.
+
+  The engine's activity is not exported: only the launcher starts it. The tests
+  reach it through the launcher (android/dev/harness.sh), which is debuggable
+  too, so no debug hook on GameActivity is needed.
+
+  The smoke screen is not the launcher entry either, but
+  android/compose/build-smoke.sh draws it on the emulator, so a debug build
+  exports it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <activity
+            android:name=".SmokeActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

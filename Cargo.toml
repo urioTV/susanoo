@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/susanoo-core",
+  "crates/susanoo-app",
+  "crates/susanoo-render",
+  "crates/susanoo-audio",
+  "crates/susanoo-movie",
+  "crates/susanoo-font",
+  "crates/susanoo-input",
+  "crates/rgss",
+  "crates/rmarshal",
+  "crates/susanoo-ruby",
+  "crates/susanoo-scene",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-or-later"
+description = "Open RPG Maker XP/VX/VX Ace player"
+repository = "https://github.com/urioTV/susanoo"
+publish = false
+
+[workspace.dependencies]
+susanoo-core = { path = "crates/susanoo-core" }
+susanoo-app = { path = "crates/susanoo-app" }
+susanoo-audio = { path = "crates/susanoo-audio" }
+susanoo-movie = { path = "crates/susanoo-movie" }
+susanoo-font = { path = "crates/susanoo-font" }
+rgss = { path = "crates/rgss" }
+rmarshal = { path = "crates/rmarshal" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# PNG and the other image formats a game's assets use (bitmap decoding).
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "bmp",
+  "webp",
+  "tga",
+  "gif",
+] }
+
+
+# Audio output: the sound card on desktop and Android (susanoo-app audio.rs).
+cpal = "0.18"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1

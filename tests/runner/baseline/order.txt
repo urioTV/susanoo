@@ -1,0 +1,15 @@
+RUNNER: order.self nil
+RUNNER: order.self_class "NilClass"
+RUNNER: order.file "000:First"
+RUNNER: order.line 10
+RUNNER: order.scripts ["Array", 4]
+RUNNER: order.sizes [4, 4, 4, 4]
+RUNNER: order.ids [7, 3, 1, 5]
+RUNNER: order.names ["First", "Second", "Third Name", "Fourth"]
+RUNNER: order.firsts ["# First", "# Second", "# Third Name", "# Fourth"]
+RUNNER: order.method_seen_later "method"
+RUNNER: order.second ["001:Second", 2]
+RUNNER: order.third ["002:Third Name", 2]
+RUNNER: order.fourth ["003:Fourth", 2]
+RUNNER: order.end_scripts [7, 3, 1, 5]
+RUNNER: end order

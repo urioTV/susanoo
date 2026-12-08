@@ -1,0 +1,8 @@
+RUNNER: names.file "000:Ops"
+RUNNER: names.encoding "UTF-8"
+RUNNER: names.caller nil
+RUNNER: names.backtrace "000:Ops:7:in `<main>'"
+RUNNER: names.error ["RuntimeError", "boom"]
+RUNNER: names.second "001:Personal Folders"
+RUNNER: names.third "002:解析: 第四節"
+RUNNER: end names

@@ -1,0 +1,10 @@
+RUNNER: names.file "Section000"
+RUNNER: names.encoding "UTF-8"
+RUNNER: names.caller nil
+RUNNER: names.backtrace "Section000:7:in `<main>'"
+RUNNER: names.error ["RuntimeError", "boom"]
+RUNNER: names.second "Section001"
+RUNNER: names.third "Section002"
+RUNNER: end names
+Section003:2:in `<main>': boom (RuntimeError)
+Script '解析: Broken' line 2:

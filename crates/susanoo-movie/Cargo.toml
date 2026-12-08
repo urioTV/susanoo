@@ -1,0 +1,23 @@
+[package]
+name = "susanoo-movie"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Ogg Theora and Vorbis movie decoding in Rust: the Graphics.play_movie backend that replaces theoraplay"
+
+[lib]
+# rlib for the Rust tests and the workspace.
+crate-type = ["rlib"]
+
+[dependencies]
+# Theora: a Rust port of libtheora 1.2.0 (the decoder theoraplay wraps).
+theora-rs = "0.1.0"
+# Ogg page/packet de-framing.
+ogg = "0.9.2"
+# Vorbis: the same symphonia codec the game-audio crate already uses.
+symphonia-core = "0.5"
+symphonia-codec-vorbis = "0.5"
+thiserror.workspace = true

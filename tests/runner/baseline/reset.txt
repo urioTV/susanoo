@@ -1,0 +1,27 @@
+RUNNER: reset.preload 1
+RUNNER: reset.pass 1
+RUNNER: reset.graphics [255, 40, "Integer"]
+RUNNER: reset.same_scripts true
+RUNNER: reset.set [100, 60]
+RUNNER: reset.tick 1
+RUNNER: reset.errinfo "NilClass"
+RUNNER: reset.pass 2
+RUNNER: reset.graphics [255, 40, "Integer"]
+RUNNER: reset.same_scripts true
+RUNNER: reset.set [100, 60]
+RUNNER: reset.tick 2
+RUNNER: reset.errinfo "Reset"
+RUNNER: reset.after 2
+RUNNER: reset.end 2
+RUNNER: reset.classes ["Exception", "nil"]
+RUNNER: end reset
+RUNNER: reset.pass 3
+RUNNER: reset.graphics [255, 40, "Integer"]
+RUNNER: reset.same_scripts true
+RUNNER: reset.set [100, 60]
+RUNNER: reset.tick 3
+RUNNER: reset.errinfo "Reset"
+RUNNER: reset.after 3
+RUNNER: reset.end 3
+RUNNER: reset.classes ["Exception", "nil"]
+RUNNER: end reset

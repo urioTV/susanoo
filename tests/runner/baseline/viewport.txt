@@ -1,0 +1,13 @@
+RUNNER: viewport.clip [[255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 255]]
+RUNNER: viewport.origin [[0, 0, 0, 255], [255, 255, 255, 255], [255, 255, 255, 255], [0, 0, 0, 255], [0, 0, 0, 255]]
+RUNNER: viewport.rect_set [[[255, 0, 0, 255], [0, 0, 0, 255]], [[0, 0, 0, 255], [255, 0, 0, 255]], [[0, 0, 0, 255], [255, 0, 0, 255]]]
+RUNNER: viewport.effects [[[0, 0, 255, 255], [0, 0, 255, 255], [0, 0, 0, 255], [0, 0, 0, 255]], [[255, 0, 0, 255], [40, 0, 0, 255], [0, 0, 0, 255]]]
+RUNNER: viewport.gray [[76, 76, 76, 255], [0, 0, 0, 255], [0, 0, 0, 255]]
+RUNNER: viewport.flash_hides [[[255, 0, 0, 255]], [[0, 0, 0, 255]], [[255, 0, 0, 255]]]
+RUNNER: viewport.order [[[0, 0, 255, 255], [0, 0, 255, 255]], [[255, 0, 0, 255], [255, 255, 255, 255]]]
+RUNNER: viewport.visible [[[255, 0, 0, 255]], [[0, 0, 0, 255]], [[255, 0, 0, 255]]]
+RUNNER: viewport.reparent [[[255, 0, 0, 255], [0, 0, 0, 255]], [[0, 0, 0, 255], [255, 0, 0, 255]], [false, false, false]]
+RUNNER: viewport.moved_cascade [[[255, 0, 0, 255]], [true, false, false], [true, true]]
+RUNNER: viewport.cascade [[false, false, false, false], [true, true, true, true], [[0, 0, 0, 255], [0, 0, 0, 255]]]
+RUNNER: viewport.child_after [true, true]
+RUNNER: end viewport

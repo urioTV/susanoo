@@ -1,0 +1,6 @@
+RUNNER: bitmap_hires.twin ["Bitmap", 8, 4, false, false]
+RUNNER: bitmap_hires.cleared [nil, false]
+RUNNER: bitmap_hires.dispose [true, true, "RGSSError: disposed bitmap"]
+RUNNER: bitmap_hires.file [2, false, [0, 255, 0, 255], (255.000000, 0.000000, 0.000000, 255.000000), (255.000000, 0.000000, 0.000000, 255.000000)]
+RUNNER: bitmap_hires.no_file [2, nil]
+RUNNER: end bitmap_hires

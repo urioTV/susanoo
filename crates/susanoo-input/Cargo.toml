@@ -1,0 +1,15 @@
+[package]
+name = "susanoo-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "RGSS Input module in Rust: per-frame key, pad and mouse state and repeat timing"
+
+[lib]
+# rlib for the workspace and its tests.
+crate-type = ["rlib"]
+
+[dependencies]

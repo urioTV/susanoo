@@ -1,0 +1,5 @@
+[
+  {"path":"Games/Alfa","title":"Alfa Title","executable":"Games/Alfa/Game.exe","engine":"Rgss1","saves":1},
+  {"path":"Games/Beta","title":"Béta Gra","executable":"Games/Beta/Game.exe","engine":"Rgss2","saves":0},
+  {"path":"Games/Gamma/Sub","title":"Gamma Sub","executable":"Games/Gamma/Sub/Game.exe","engine":"Unknown","saves":0}
+]

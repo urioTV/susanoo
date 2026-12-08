@@ -1,0 +1,31 @@
+# Third-party notices
+
+Susanoo is licensed under **GPL-3.0-or-later** (`LICENSE`). It is a derived work
+of mkxp-z, and it bundles or links the components below. Each keeps its own
+licence; the texts that must travel with the binaries are committed next to the
+files that need them.
+
+## Code
+
+| Component | Where | Licence | Notes |
+|---|---|---|---|
+| **mkxp-z** — the engine Susanoo is ported from | <https://github.com/mkxp-z/mkxp-z> | GPL-2.0-or-later (plus the extra notices in `runtime/fonts/LICENSE.mkxp-z-with-https.txt`) | The RGSS classes, the frame cycle and the host bindings in `crates/` are a Rust port of mkxp-z's code. GPLv3 combines with it; the whole work is GPL-3.0-or-later |
+| **CRuby 3.1 fork** (mkxp-z's Ruby) | built from mkxp-z into `runtime/ruby-android`, linked as `libruby.so` | Ruby licence (`BSD-2-Clause` style) and the licences of the bundled standard library extensions | Sources are fetched and built by `runtime/ruby-android/build.sh`; they are not committed here |
+| **Kotlin, AndroidX, Jetpack Compose** | `android/compose`, `engine/kotlin` | Apache-2.0 | Versions pinned in `android/compose/gradle/libs.versions.toml` |
+| **Rust crates** | `Cargo.lock` | mixed, permissive only | `deny.toml` is the allowlist; `cargo deny check` runs in the gates. No crate that is copyleft-only is linked |
+
+## Assets
+
+| Asset | Where | Licence |
+|---|---|---|
+| **Terminus** font | `android/compose/app/src/main/res/font`, licence in `res/raw/terminus_license.txt` | SIL Open Font License 1.1 |
+| **Liberation Sans**, **WenQuanYi Micro Hei** | `runtime/fonts`, see its `README.md` and `LICENSE.OFL-1.1.txt` | OFL-1.1 / Apache-2.0 |
+| **GeneralUser GS 2.0.3** SoundFont | packed into the APK at build time from `SUSANOO_SOUNDFONT`; licence in `crates/susanoo-app/assets/soundfonts/LICENSE-GeneralUser-GS.txt` | GeneralUser GS License v2.0 (redistribution allowed) |
+
+## Not included, by design
+
+- **No game data.** Susanoo ships no RPG Maker games, no graphics, no audio and
+  no save files. It reads the games the player already owns.
+- **No ROM tooling** and no emulation of any console.
+- **No code from Android mkxp-z forks**, no assets, graphics or data from any
+  closed-source player: the engine is our own port of the public mkxp-z tree.

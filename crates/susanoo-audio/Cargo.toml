@@ -1,0 +1,20 @@
+[package]
+name = "susanoo-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "RGSS audio in Rust: decoding (OGG, MP3, WAV, MIDI) and the BGM/BGS/ME/SE mixer"
+
+[dependencies]
+symphonia = { version = "0.5", default-features = false, features = [
+  "ogg",
+  "vorbis",
+  "mp3",
+  "wav",
+  "pcm",
+] }
+rustysynth = "1"
+thiserror.workspace = true

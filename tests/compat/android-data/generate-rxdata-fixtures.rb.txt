@@ -1,0 +1,47 @@
+# Generator for system-rxdata-*.rxdata (kept as text: it is not part of the build).
+# Run with Ruby 3.x:  ruby generate-rxdata-fixtures.rb.txt <output-dir>
+# It writes a System-like Marshal object (module RPG, class System) with the
+# fields the launcher reads (@game_title, @version_id) plus the shapes a real
+# RPG Maker System file carries: shared strings, symbol links, arrays, hashes,
+# floats, nil/true/false, a Struct, bignums and nested objects.
+out = ARGV.fetch(0, ".")
+
+module RPG
+  class System
+    attr_accessor :game_title, :version_id, :title_name, :elements, :switches,
+                  :test_battlers, :sounds, :extra, :gap, :ratio, :enabled, :nothing
+  end
+  class Actor
+    attr_accessor :id, :name, :nickname
+  end
+end
+
+Pair = Struct.new(:left, :right)
+
+system = RPG::System.new
+system.game_title = "Gra ünïcode テスト"
+system.version_id = 2**40
+system.title_name = "Title1"
+shared = "Shared"
+system.elements = [shared, shared, "Attack"]
+system.switches = ["", "Switch 1", "Switch 1", nil, true, false]
+actor = RPG::Actor.new
+actor.id = 1
+actor.name = "Hero"
+actor.nickname = shared
+system.test_battlers = [actor, actor, RPG::Actor.new]
+system.sounds = { 1 => "Audio/SE/Decision1", "x" => [1.5, -2, 300000] }
+system.extra = Pair.new(:left_side, shared)
+system.gap = 1.0e-3
+system.ratio = [0.25, 100]
+system.enabled = true
+system.nothing = nil
+
+File.binwrite(File.join(out, "system-rxdata-ruby34.rxdata"), Marshal.dump(system))
+
+# Version id as a Fixnum and a title with no encoding flag (what a Shift-JIS
+# game writes); the top object only has the two fields.
+plain = RPG::System.new
+plain.game_title = "Plain"
+plain.version_id = 42
+File.binwrite(File.join(out, "system-rxdata-minimal.rxdata"), Marshal.dump(plain))

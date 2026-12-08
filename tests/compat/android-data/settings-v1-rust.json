@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "launch": {
+    "debug": true,
+    "display_fps": true,
+    "vsync": false,
+    "fullscreen": true,
+    "fixed_aspect_ratio": false,
+    "pixel_perfect": true,
+    "smooth_scaling": true,
+    "ambilight": false,
+    "soundfont": "/storage/emulated/0/Music/GeneralUser.sf2",
+    "music_volume": 80,
+    "effects_volume": 60
+  },
+  "scan_roots": [
+    "/storage/emulated/0/Games"
+  ],
+  "scan_depth": 6,
+  "sort": "title_asc",
+  "view": "list",
+  "display_mode": "single",
+  "fast_forward_multiplier": 4
+}
