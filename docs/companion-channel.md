@@ -253,11 +253,13 @@ module PokeDaisyRequests
     save = save_routine
     return UNSUPPORTED if save.nil?
 
-    save.call ? OK : FAILED
+    # The routine is the game's: only an explicit false (or a raise, below) is a
+    # failure, since some builds end a save with nil.
+    save.call == false ? FAILED : OK
   rescue SystemExit
     raise                       # a game that must stop still stops
   rescue Exception => error     # the engine's MKXPError is not a StandardError
-    log("request: the save raised #{error.class}: #{error.message}")
+    warn("request: the save raised #{error.class}: #{error.message}")
     FAILED
   end
 
@@ -270,19 +272,14 @@ module PokeDaisyRequests
     defined?($game_player) && !$game_player.nil?
   end
 
-  # Essentials v20+ `Game.save`, older `pbSave` (a private Kernel method), or nil.
+  # Essentials v20+ `Game.save`, older `pbSave` (a private top-level method), or
+  # nil. Calling the old one on `main` is what the game's own menus do.
   def save_routine
     if defined?(Game) && Game.respond_to?(:save)
       -> { Game.save }
-    elsif Object.private_method_defined?(:pbSave)
-      -> { pbSave }
-    elsif respond_to?(:pbSave, true)
-      -> { pbSave }
+    elsif (main = TOPLEVEL_BINDING.receiver).respond_to?(:pbSave, true)
+      -> { main.send(:pbSave) }
     end
-  end
-
-  def log(message)
-    File.open("susanoo-preload.log", "a") { |file| file.puts(message) } rescue nil
   end
 end
 
@@ -292,7 +289,9 @@ end
 Rules the snippet keeps, which any preload must keep: answer in the frame it took
 (`answer_request` with the id `take_request` returned), never take twice, answer
 `-2` when the game has no such routine rather than raising, and answer `-3` for a
-raised or false routine instead of leaving the host waiting.
+raised or false routine instead of leaving the host waiting. It also never writes
+into the game's folder: the save file is the game's own, written by the game's own
+routine, and the log line is `warn` (the engine's stderr), not a new file.
 
 
 ## Opt-in and ordering
