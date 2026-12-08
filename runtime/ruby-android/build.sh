@@ -15,6 +15,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="$ROOT/runtime/ruby-android"
+SELF="$WORK/build.sh"
 SRC="$WORK/src"
 
 # shellcheck source=../android-abi.sh
@@ -93,7 +94,7 @@ CFLAGS="-std=gnu17 -O2 -D_Nonnull= -D_Nullable= -D_Null_unspecified= -Wno-macro-
     cd "$BUILD"
     make -j"$(nproc)"
     make install
-    "$0" static
+    "$SELF" static
     echo "==> ruby for $ABI installed in $PREFIX"
     ls -la "$PREFIX/lib"/libruby.so* 2>/dev/null | head -3
     ;;
