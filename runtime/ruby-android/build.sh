@@ -4,6 +4,7 @@
 #   ./runtime/ruby-android/build.sh fetch
 #   ./runtime/ruby-android/build.sh configure
 #   ./runtime/ruby-android/build.sh build
+#   ./runtime/ruby-android/build.sh static   (rebuilt by build: the full static archive)
 #   ./runtime/ruby-android/build.sh all
 #
 # Run inside `nix develop .#default`, which provides autotools plus the NDK.
@@ -92,8 +93,47 @@ CFLAGS="-std=gnu17 -O2 -D_Nonnull= -D_Nullable= -D_Null_unspecified= -Wno-macro-
     cd "$BUILD"
     make -j"$(nproc)"
     make install
+    "$0" static
     echo "==> ruby for $ABI installed in $PREFIX"
     ls -la "$PREFIX/lib"/libruby.so* 2>/dev/null | head -3
+    ;;
+
+  static)
+    # `libruby-static.a` as Ruby installs it carries the dummies dmyext.o and
+    # dmyenc.o: an executable is meant to add the real Init_ext/Init_enc with
+    # its own EXTOBJS and ENCOBJS. libsusanoo links the archive alone, so a game
+    # would get no encodings beyond the builtin three (no Encoding::UTF_8
+    # constant) and no extension (`require "zlib"` fails). Rebuild the archive
+    # with the statically linked encodings, transcoders and extensions in
+    # place of the dummies. zlib's ext needs libz.so, an NDK system library.
+    cd "$BUILD"
+    [ -f ext/extinit.o ] && [ -f enc/encinit.o ] || {
+      echo "no ext/extinit.o or enc/encinit.o: configure with --with-static-linked-ext" >&2
+      exit 1
+    }
+    full="$BUILD/libruby-static-full.a"
+    rm -f "$full" "$BUILD/libruby-static-core.a"
+    cp libruby-static.a "$BUILD/libruby-static-core.a"
+    "$BIN/llvm-ar" d "$BUILD/libruby-static-core.a" dmyext.o dmyenc.o
+    {
+      echo "CREATE $full"
+      echo "ADDLIB $BUILD/libruby-static-core.a"
+      echo "ADDMOD $BUILD/enc/encinit.o"
+      echo "ADDMOD $BUILD/ext/extinit.o"
+      echo "ADDLIB $BUILD/enc/libenc.a"
+      echo "ADDLIB $BUILD/enc/libtrans.a"
+      find ext -name '*.a' | LC_ALL=C sort | while read -r lib; do echo "ADDLIB $BUILD/$lib"; done
+      echo "SAVE"
+      echo "END"
+    } | "$BIN/llvm-ar" -M
+    "$BIN/llvm-ranlib" "$full"
+    if "$BIN/llvm-ar" t "$full" | grep -Eq '^dmy(ext|enc)\.o$'; then
+      echo "the full archive still holds a dummy Init_ext/Init_enc" >&2
+      exit 1
+    fi
+    install -m 644 "$full" "$PREFIX/lib/libruby-static.a"
+    rm -f "$full" "$BUILD/libruby-static-core.a"
+    echo "==> $PREFIX/lib/libruby-static.a: core, encodings, transcoders and $(find ext -name '*.a' | wc -l) extensions"
     ;;
 
   all)
@@ -103,7 +143,7 @@ CFLAGS="-std=gnu17 -O2 -D_Nonnull= -D_Nullable= -D_Null_unspecified= -Wno-macro-
     ;;
 
   *)
-    echo "usage: $0 {fetch|configure|build|all}" >&2
+    echo "usage: $0 {fetch|configure|build|static|all}" >&2
     exit 2
     ;;
 esac

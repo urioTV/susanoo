@@ -176,6 +176,19 @@ for abi in $ABIS; do
   printf '#!/bin/sh\nexec "%s" -I "%s" "$@"\n' "$HOST_RUBY" "$(dirname "$rbconfig")" >"$wrapper"
   chmod +x "$wrapper"
 
+  # rb-sys bundles libruby-static.a into its own rlib when it is compiled, so a
+  # rebuilt Ruby (runtime/ruby-android/build.sh) is not seen until rb-sys is.
+  archive="$ROOT/runtime/ruby-android/install/$abi/lib/libruby-static.a"
+  deps="$CARGO_TARGET_DIR/$triple/$PROFILE/deps"
+  # The archive is newer than every rb-sys rlib built so far.
+  if [ -f "$archive" ] && [ -d "$deps" ] &&
+     [ -n "$(find "$deps" -maxdepth 1 -name 'librb_sys-*.rlib' -print -quit)" ] &&
+     [ -z "$(find "$deps" -maxdepth 1 -name 'librb_sys-*.rlib' -newer "$archive" -print -quit)" ]; then
+    say "Ruby's archive changed: rebuilding rb-sys for $abi"
+    rm -rf "$deps"/librb_sys-* "$CARGO_TARGET_DIR/$triple/$PROFILE"/.fingerprint/rb-sys-* \
+      "$CARGO_TARGET_DIR/$triple/$PROFILE"/build/rb-sys-*
+  fi
+
   say "engine ($abi, $PROFILE)"
   (cd "$ROOT" && \
     RUBY="$wrapper" \
@@ -185,6 +198,9 @@ for abi in $ABIS; do
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo.so"
   [ -f "$built" ] || fail "cargo produced no $built"
+  # The static Ruby must carry its encodings and extensions (build.sh `static`):
+  # without them a game has no Encoding::UTF_8 and no `require "zlib"`.
+  grep -aq 'cgi/escape.so' "$built" || fail "$built has no statically linked Ruby extensions: run runtime/ruby-android/build.sh static"
   dest="$OUT/lib/$abi"
   mkdir -p "$dest"
   cp "$built" "$dest/libsusanoo.so"
