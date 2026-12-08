@@ -1,0 +1,2 @@
+# The patch fixture keeps its blank context lines (a single space each): unified diff needs them to apply.
+*.patch -whitespace
