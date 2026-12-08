@@ -21,7 +21,9 @@
 //! - `bitmap`: `Bitmap` (its pixels are the host's; the methods are here).
 //! - `font`: `Font`.
 //! - `graphics`: the `Graphics` module.
-//! - `filesystem`: `FileInt`, `Kernel.load_data`/`save_data`, `Marshal.load`.
+//! - `filesystem`: `FileInt`, `Kernel.load_data`/`save_data`, `Marshal.load`,
+//!   and the save overlay that points the stock save names at the game's
+//!   app-owned save directory (`docs/saves.md`).
 //! - `host`: the host tables those classes use (VFS, HTTP, JSON).
 //! - `http`: `HTTPLite` and `HTTPLite::JSON`.
 //! - `miniffi`: `MiniFFI`, also named `Win32API`.

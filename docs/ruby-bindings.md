@@ -10,7 +10,9 @@ is still in the tree.
 Wave 7 moved `FileInt`, `Kernel.load_data`/`save_data`, `Marshal.load`,
 `HTTPLite` with `HTTPLite::JSON`, and `MiniFFI`/`Win32API` into Rust
 (`crates/susanoo-ruby/src/{filesystem,http,miniffi}.rs`), and `binding/` lost 787
-of its 7.9k lines.
+of its 7.9k lines. `filesystem.rs` later grew the save overlay — the stock RGSS
+save names are the game's app-owned save directory, not its folder
+(`docs/saves.md`).
 
 Wave 8 moved the engine's own modules — `System`, `CFG`, the `Kernel` methods
 the engine adds, `String#to_utf8` and the globals — into

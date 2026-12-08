@@ -192,7 +192,7 @@ test taps the launcher to start a game.
 
 `README.md`, `docs/development.md`, `docs/history.md`, `docs/rust-engine.md` (state and rules), `docs/cpp-free.md` (the
 port's history), `docs/milestones.md`, `docs/renderer.md`, `docs/android.md`,
-`docs/gamepad.md`, `docs/shortcuts.md`, `tests/game/README.md`,
+`docs/saves.md`, `docs/gamepad.md`, `docs/shortcuts.md`, `tests/game/README.md`,
 `tests/runner/README.md`, `tests/rbsurface/README.md`,
 `tests/shortcuts/README.md`, `tests/speed/README.md`,
 `tests/harness/README.md`, `tests/android-ui/README.md`. `docs/vulkan.md` is
