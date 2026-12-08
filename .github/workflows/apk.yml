@@ -8,7 +8,8 @@ name: APK
 #   tag v*  (for example v0.1.0)
 #       the release APK, signed with the project's release key from the
 #       repository secrets, attached to a GitHub release whose notes are that
-#       version's section of CHANGELOG.md
+#       version's section of CHANGELOG.md (a tag with a suffix, such as
+#       v0.2.0-beta.1, is published as a pre-release)
 #
 # Both ABIs (arm64-v8a for devices, x86_64 for emulators and Chromebooks) are
 # packed into one APK.
@@ -181,7 +182,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           prerelease=()
-          [[ "$VERSION" == 0.* || "$VERSION" == *-* ]] && prerelease=(--prerelease)
+          [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md "${prerelease[@]}"
