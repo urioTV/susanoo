@@ -1,10 +1,12 @@
 # The PokeDaisy companion channel
 
-Status: **Susanoo side implemented and checked without a device**; not yet run in a
-real PokeDaisy game and not wired into a host by this repository. The launcher's
-companion (`companion.rb`, `SusanooHost`) is unchanged and stays the default.
-Protocol stays **1**: snapshots, picks and the three original C functions are
-byte-for-byte unchanged; requests (`SUSANOO_COMPANION_REQUEST_*`) are additive.
+Status: **implemented in Susanoo and carried by PokeDaisy's own preload since
+`03bb72d4`** (the device-verified `5ef81675` adds the quick menu's fields, the
+in-flight `93f2804` the bike's state); the
+launcher's companion (`companion.rb`, `SusanooHost`) stays the default for games
+without a preload. Protocol stays **1**: snapshots, picks and the three original
+C functions are byte-for-byte unchanged; requests
+(`SUSANOO_COMPANION_REQUEST_*`) are additive.
 
 PokeDaisy's companion extractor (`linux/pc_games/pokedaisy_companion.rb` in the
 PokeDaisy repository) stays the extractor: it reads the game's party, bag, Town
@@ -29,7 +31,7 @@ game. Nothing game-specific is re-implemented in Rust.
 | `crates/susanoo-app/tests/companion_fixtures.rs` | Rust: the snapshots the preload emits on each variant, through the channel |
 | `crates/susanoo-app/tests/companion_launcher_vm.rs` | Rust: without the opt-in, the launcher's companion installs as before |
 | `crates/susanoo-app/tests/abi/` | C: the header compiled against the cdylib (layout, constants, symbols, errors) |
-| `tests/companion/pokedaisy/` | Ruby: the recommended PokeDaisy patch, `test.rb` (stubs, both modes), `variants.rb` (generic, reborn, classic through the real hooks), `fixtures/`, `run.sh` |
+| `tests/companion/pokedaisy/` | Ruby: the preload checks (the channel's historical patch, `test.rb` in both modes, `variants.rb` for generic, reborn and classic through the real hooks, `fixtures/`, `run.sh`) |
 
 ## Menu incarnations (why a pick can be trusted)
 
@@ -410,12 +412,20 @@ new file.
 5. **`clear()`** runs at engine start (`nativeStart`), before the VM. Tokens keep
    counting, so nothing from the last run is valid in the next.
 
-## Recommended PokeDaisy changes (not applied; PokeDaisy is untouched)
+## PokeDaisy changes (applied upstream; the patch is the historical recipe)
 
-The patch is `tests/companion/pokedaisy/pokedaisy-channel.patch`, against
-`linux/pc_games/pokedaisy_companion.rb` at PokeDaisy commit `2b8a9c04` (the last
-commit touching that file; unchanged through `4e867f72`). Edits, all guarded so the
-mailbox stays the default:
+PokeDaisy applied the change in its commit `03bb72d4` (*Susanoo companion: the
+final ABI, and the PokeDaisy preload patch applied*). The device-verified
+`5ef81675` adds the quick menu's `repel` field to the channel's snapshot, and the
+in-flight `93f2804` (the REPEL host callback) adds `bike`; a checkout at `5ef81675`
+or later needs nothing from this repository.
+
+`tests/companion/pokedaisy/pokedaisy-channel.patch` is kept as the historical
+recipe for a checkout that predates that commit: it applies to
+`linux/pc_games/pokedaisy_companion.rb` at `2b8a9c04` (the last pre-channel
+revision). The runner uses it only on such a file; a preload that already carries
+`SusanooCompanionChannel` is used as it is. Edits, all guarded so the mailbox
+stays the default:
 
 1. Constant `CHANNEL_PROTOCOL = 1`.
 2. `channel?` (asked once per VM), `game_frame`, `take_channel_pick`.
@@ -441,19 +451,31 @@ a menu again, which is a new `menu_id`.
 
 Checks, in `tests/companion/pokedaisy/run.sh`:
 
-- the patch applies to a copy of the file and passes `ruby -c`;
+- the checkout is recognised: an integrated preload (one that already carries
+  `SusanooCompanionChannel`, PokeDaisy `03bb72d4` or later) is used as it is, so no
+  patch is applied; a pre-channel one gets the historical patch applied to a copy,
+  and either way the result passes `ruby -c`;
 - `test.rb` channel mode: publishes and takes with the seven and five typed
   arguments, counts menu entries, survives a raising channel;
-- `test.rb` legacy mode, and the legacy mailbox is byte-identical to the unpatched
-  file's (SHA-256 `8ef4093b…6da070` for the stub run);
+- `test.rb` legacy mode, and the legacy mailbox is byte-identical to the base
+  preload's (SHA-256 `8ef4093b…6da070` for the stub run). The base is the last
+  pre-channel revision from the checkout's git history (`POKEDAISY_PRISTINE=…` for
+  a copy without history); without one the comparison is skipped, not failed. The
+  mailbox's bytes deliberately do not change: `repel`, `bike` and `dark` are added
+  to the snapshot only for the channel (`snapshot(with_syms)`), never to the
+  mailbox;
 - `variants.rb` on generic, reborn and classic: the battle is driven through the real
   `pbStartBattle` hook and the real menu wrappers (command for battler 0, command for
   battler 2, fight, bag); each entry gets its own `menu_id`, the battle field names the
   menu and battler the channel was told, and the active battler's move count is the
   battle's;
 - the fight menu's snapshot of each variant is committed in `fixtures/` and compared
-  byte for byte (`UPDATE=1` regenerates); `companion_fixtures.rs` feeds each one to the
-  channel.
+  with what the preload emits (`UPDATE=1` regenerates, from a preload that has both
+  fields); `companion_fixtures.rs` feeds each one to the channel. The fixtures were
+  generated from PokeDaisy `93f2804` and carry `repel`/`bike`. A preload that
+  predates a field is compared without it, since it cannot emit it: the
+  device-verified `5ef81675` has `repel` but not `bike`, and the historical
+  pre-channel preload neither. A difference anywhere else still fails.
 
 The runner needs PokeDaisy's file (`POKEDAISY_PRELOAD=…`, default
 `~/Projects/android/pokedaisy/linux/pc_games/pokedaisy_companion.rb`) and skips with
@@ -462,26 +484,37 @@ space each), which unified diff requires; `.gitattributes` in that directory tur
 off the whitespace check for the `.patch` file only, so `git show --check` stays
 clean for the rest.
 
+## Device evidence (emulator-5554)
+
+A PokeDaisy APK built at `5ef81675`, with the Susanoo core from this tree's libretro
+build, ran the `tests/pokedaisy` fixture game on `emulator-5554`. The app's UI
+reached the core and the preload over the channel: FLY (Moss, destination 2,4,8),
+FLASH (the dark flag true -> false), BIKE (mounted) and ROD (SUPERROD, on water);
+an earlier run's HEAL healed Pip to 52/52. REPEL is **not** claimed: the host's
+callback fix for it was still in flight when this was written. Nothing was run on a
+physical phone; logcat from the emulator is the evidence.
+
 **Libretro and desktop:** their VMs do not define `SusanooCompanionChannel` unless
 they opt in, so the mailbox stays their transport until a build opts in.
 
 ## Gaps and open issues
 
-- **Not run in a game.** The Ruby side is checked against stubs of the variants'
-  objects; the Rust side in a real VM and against the committed fixtures. No
-  Essentials or PokeDaisy game was run.
-- **Requests, game side: host only so far.** `tests/pokedaisy` is the fixture that
-  answers a SAVE: it has Essentials v20+'s `Game.save` (writing its own save under
-  `System.data_directory`), and `tests/pokedaisy/verify.sh` drives the request path
-  on the host with PokeDaisy's real preload and a stand-in channel — `-1 NOT_NOW`
-  with the menu open and in a battle, `0 OK` on the field, the routine's marker,
-  and the file the answer found. Its run F queues every request code (SAVE, HEAL,
-  PC, FLY, FLASH, REPEL, BIKE, ROD) three times: off the field each is `-1` with
-  no routine run, on it each is `0` with the game's own routine (a stub of
-  Essentials' one) logging `PKFIX: FIELD …` and changing the fixture's state —
-  the party healed, the repel's steps and item, the bike, the dark map, the fly
-  destination, the water in front. Not run: the app's SAVE NOW and QUICK MENU
-  buttons and notices, the core's ids and expiry (`companion_request_abi.rs`
+- **Not run in a real Essentials game.** The Ruby side is checked against stubs of
+  the variants' objects; the Rust side in a real VM and against the committed
+  fixtures. The fixture game ran on the emulator (*Device evidence*), but no
+  Essentials game has.
+- **Requests, game side: the fixture answers them.** `tests/pokedaisy` is the
+  fixture that answers a SAVE: it has Essentials v20+'s `Game.save` (writing its own
+  save under `System.data_directory`), and `tests/pokedaisy/verify.sh` drives the
+  request path on the host with PokeDaisy's real preload and a stand-in channel —
+  `-1 NOT_NOW` with the menu open and in a battle, `0 OK` on the field, the
+  routine's marker, and the file the answer found. Its run F queues every request
+  code (SAVE, HEAL, PC, FLY, FLASH, REPEL, BIKE, ROD) three times: off the field
+  each is `-1` with no routine run, on it each is `0` with the game's own routine
+  (a stub of Essentials' one) logging `PKFIX: FIELD …` and changing the fixture's
+  state — the party healed, the repel's steps and item, the bike, the dark map, the
+  fly destination, the water in front. Not run: SAVE NOW and the QUICK MENU's
+  notices on the device, the core's ids and expiry (`companion_request_abi.rs`
   covers those in Rust), and a real Essentials game (which the fixture stands in
   for).
 - **Variant stubs are not the games.** `variants.rb` stubs the methods the preload
@@ -498,14 +531,16 @@ they opt in, so the mailbox stays their transport until a build opts in.
   snapshot of its token; without them it is refused (`-26`), never guessed.
 - **Battle identity.** `battle&.object_id` is stable for one battle in one VM. A
   binding that cannot give one must pass nil and gets no picks (safe).
-- **Requests are new and unexercised by a game.** `request.rs`, the two C
+- **Requests on a device: the fixture game only.** `request.rs`, the two C
   functions and the two Ruby methods are unit- and VM-tested (queue, busy,
   unknown, expiry, answer, new run, a code at each end of the range, `0` and
   `MAX + 1` refused, FLY's destination and WILD's flag crossing both ways) and the
-  C header compiles against the library, but no Essentials game has
-  answered a request: the snippet above is documented, not run. The fixture in
-  `tests/pokedaisy` answers them all on the host, through stubs of the routines
-  the preload calls; the app's tiles and notices are still only read from the code.
+  C header compiles against the library. On the emulator the fixture game answered
+  HEAL, FLY, FLASH, BIKE and ROD (see *Device evidence*); REPEL's host callback was
+  still being fixed, and no other Essentials game has answered a request. The
+  fixture in `tests/pokedaisy` answers them all on the host, through stubs of the
+  routines the preload calls; the app's tiles and notices are still only read from
+  the code.
 - **`-42` before the game's first frame.** The "a taker exists" flag is set by the
   preload's first `take_request` of the run, which is a frame hook. A host that
   requests a save before the game has run one frame is told `-42`; ask once the
@@ -518,5 +553,5 @@ they opt in, so the mailbox stays their transport until a build opts in.
 - **Expiry is wall clock.** A device that stalls for ten seconds between queueing
   and the game's next frame gets `-4` even though the game was alive; the host may
   simply ask again.
-- **No device, no emulator, no network**: nothing here ran on a phone or in a
-  game.
+- **No physical phone, no network**: the only device run was the emulator above;
+  the stub and host checks still stand in for the real games' objects.
