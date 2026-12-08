@@ -240,8 +240,9 @@ fn to_json(ruby: &Ruby, value: Value) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
-    /// Both tests below use the launcher's statics, which are process-wide: the
-    /// test harness runs them in parallel unless they take turns.
+    /// The tests below use the launcher's statics and the process-wide channel,
+    /// which are shared: the test harness runs them in parallel unless they take
+    /// turns.
     static TURNS: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -270,5 +271,31 @@ mod tests {
         assert_eq!(latest().map(|(_, json)| json), Some("{}".to_string()));
         clear();
         assert!(latest().is_none());
+    }
+
+    #[test]
+    fn a_new_run_drops_a_pending_request_and_its_taker() {
+        let _turn = TURNS.lock().unwrap_or_else(|poison| poison.into_inner());
+        let now = std::time::Instant::now();
+        clear();
+        assert_eq!(channel::shared().take_request(now), None, "nothing queued");
+        let id = channel::shared()
+            .request(request::SAVE, 0, now)
+            .expect("queued");
+        assert_eq!(
+            channel::shared().request_result(id, now),
+            request::Status::Pending
+        );
+        clear();
+        assert_eq!(
+            channel::shared().request_result(id, now),
+            request::Status::Unknown,
+            "the last run's request is not this run's"
+        );
+        assert_eq!(
+            channel::shared().request(request::SAVE, 0, now),
+            Err(request::Refusal::NoGame),
+            "the next run's preload has to take one first"
+        );
     }
 }
