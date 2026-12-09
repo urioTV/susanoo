@@ -1,0 +1,23 @@
+# Throwaway feasibility probe (see README.md). Deliberately NOT a member of
+# the root workspace: it has its own lockfile, so the shared Cargo.lock stays
+# untouched.
+[package]
+name = "susanoo-wasm-scene-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "wasm32 feasibility probe for susanoo-scene (white-box quad oracle)"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "oracle"
+path = "src/main.rs"
+
+[dependencies]
+susanoo-scene = { path = "../../../crates/susanoo-scene" }
+
+[workspace]
