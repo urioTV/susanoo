@@ -14,6 +14,10 @@ the engine's C++ facades.
 - `src/main.rs`: native binary printing that oracle.
 - `tests/oracle.rs`: native test against `oracle/expected.txt`.
 - `src/lib.rs` (`wasm32` only): `probe_run` / `probe_ptr` exports.
+- `src/lib.rs`, `host` module: the sprite-record construction and the item text,
+  factored out so `../wasm-rgss` (a live Ruby/WASI guest across a process
+  boundary) drives the same records and prints the same text instead of copying
+  either.
 - `run-wasm.mjs`: Node loads the `.wasm` (no imports allowed), prints the oracle.
 - `check.sh`: fmt, clippy, test, wasm32 build, native and wasm runs, `cmp`.
 

@@ -1,0 +1,26 @@
+# The Ruby/RGSS-facing continuation of the wasm32 scene probe (see README.md).
+# Deliberately NOT a member of the root workspace: it has its own lockfile, so
+# the shared Cargo.lock stays untouched.
+[package]
+name = "susanoo-wasm-rgss-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "scene records driven by a real Ruby/WASI guest across a process boundary (probe)"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "native"
+path = "src/main.rs"
+
+[dependencies]
+# The scene arithmetic and the item text are the existing probe's, factored out
+# into `susanoo_wasm_scene_probe::host` so this harness reuses them verbatim.
+susanoo-wasm-scene-probe = { path = "../wasm-scene" }
+susanoo-scene = { path = "../../../crates/susanoo-scene" }
+
+[workspace]
