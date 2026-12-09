@@ -333,4 +333,4 @@ fn main() -> ExitCode {
 const EXPECTED_TABLE: &str = "3.4.1|wasm32-wasi|true|2,3,1|7|nil|nil|nil|9|9|0";
 
 /// What `scripts/after_raise.rb` must answer: a fresh table after the raise.
-const EXPECTED_AFTER_RAISE: &str = "alive|1,1,1|5";
+const EXPECTED_AFTER_RAISE: &str = "alive|1,1,1|5|sprite";

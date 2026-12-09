@@ -119,8 +119,8 @@ pub fn install() {
     susanoo_ruby::font::install_registry(&crate::font_host::RUBY_FONTS);
     // Color, Tone, Rect and Table: their objects are this crate's too.
     susanoo_ruby::values::install(&crate::values_host::HOST_VALUES);
-    // The display classes. Their objects are records in scene_host.rs; the
-    // Ruby methods reach them through the plans below.
+    // The display classes share the same records with the WASI guest.
+    crate::scene_host::install_native();
     susanoo_ruby::plane::install(&crate::scene_host::HOST_PLANES);
     susanoo_ruby::sprite::install(&crate::scene_host::HOST_SPRITES);
     susanoo_ruby::window::install(&crate::scene_host::HOST_WINDOWS);

@@ -214,7 +214,7 @@ fn a_null_record_is_ignored_instead_of_unwinding() {
 /// at, and what it draws — is the host's.
 mod own_frame {
     use super::*;
-    use susanoo_ruby::values::{Handle, ValueObjects};
+    use crate::values::{Handle, ValueObjects};
     use susanoo_scene::object::SCENE_GEOMETRY_BASE;
     use susanoo_scene::refs;
 
@@ -233,8 +233,8 @@ mod own_frame {
     /// through. The engine installs the table at start-up; a test that needs one
     /// installs it here first (the first install wins and it is the same table).
     fn values() -> &'static dyn ValueObjects {
-        susanoo_ruby::values::install(&crate::values_host::HOST_VALUES);
-        susanoo_ruby::values::get()
+        crate::values::install(&crate::value_records::HOST_VALUES);
+        crate::values::get()
     }
 
     /// A host `Rect`, `Color` or `Tone` with the channels given, as the engine's
@@ -582,15 +582,15 @@ mod own_frame {
 /// base, part 1 the controls — and the offscreen target the object owns.
 mod window_frame {
     use super::*;
-    use susanoo_ruby::values::{Handle, ValueObjects};
+    use crate::values::{Handle, ValueObjects};
     use susanoo_scene::object::SCENE_GEOMETRY_BASE;
     use susanoo_scene::refs;
     use susanoo_scene::window::Prop;
 
     /// The value objects a cursor rectangle and a tone are read through.
     fn values() -> &'static dyn ValueObjects {
-        susanoo_ruby::values::install(&crate::values_host::HOST_VALUES);
-        susanoo_ruby::values::get()
+        crate::values::install(&crate::value_records::HOST_VALUES);
+        crate::values::get()
     }
 
     fn value(kind: ValueKind, channels: [f64; 4]) -> Handle {
@@ -781,8 +781,8 @@ mod window_frame {
 /// `windows.rb`; the lifetime a script sees is `dispose.rb`.
 mod window_elements {
     use super::*;
-    use susanoo_ruby::scene::Kind as SceneKind;
-    use susanoo_ruby::window::WindowObjects;
+    use crate::scene::Kind as SceneKind;
+    use crate::window::WindowObjects;
 
     /// A window record, made the way `WindowObjects::create` makes one.
     fn window(kind: SceneKind, scene: *mut Scene, joins_child: bool) -> *mut Hosted {
@@ -1009,7 +1009,7 @@ mod window_elements {
 /// (`tests/runner/cases/tilemap.rb`); these are the calls behind it.
 mod tilemap_frame {
     use super::*;
-    use susanoo_ruby::values::{Handle, ValueObjects};
+    use crate::values::{Handle, ValueObjects};
     use susanoo_scene::object::SCENE_GEOMETRY_BASE;
     use susanoo_scene::refs;
 
@@ -1026,8 +1026,8 @@ mod tilemap_frame {
 
     /// The value objects a tilemap's colour and tone are read through.
     fn values() -> &'static dyn ValueObjects {
-        susanoo_ruby::values::install(&crate::values_host::HOST_VALUES);
-        susanoo_ruby::values::get()
+        crate::values::install(&crate::value_records::HOST_VALUES);
+        crate::values::get()
     }
 
     fn value(kind: ValueKind, channels: [f64; 4]) -> Handle {
@@ -1743,7 +1743,7 @@ fn a_hosted_disposable_is_listed_until_it_is_disposed() {
 /// and tone come from: the engine installs this table at start-up, and the
 /// first install wins (it is the same table).
 fn install_values() {
-    susanoo_ruby::values::install(&crate::values_host::HOST_VALUES);
+    crate::values::install(&crate::value_records::HOST_VALUES);
 }
 
 /// Whether any of the three objects an engine-made sprite draws with is
@@ -1869,7 +1869,7 @@ fn a_hosted_sprite_flashes_and_updates() {
 
     // `flash(color, duration)`: the colour is the tint as the renderer takes
     // it (channels / 255), and the alpha fades over the updates.
-    let colour = susanoo_ruby::values::get()
+    let colour = crate::values::get()
         .make(ValueKind::Color, Some([0.0, 0.0, 255.0, 128.0]))
         .expect("the host makes a colour");
     // SAFETY: the handle is live for the call.
@@ -1918,7 +1918,7 @@ fn a_hosted_sprite_answers_its_source_rectangle_size() {
         assert_eq!(hosted_size(hosted), [0, 0]);
     }
     // The rectangle `Sprite#src_rect` wraps: `width` and `height` read it.
-    let rect = susanoo_ruby::values::get()
+    let rect = crate::values::get()
         .make(ValueKind::Rect, Some([0.0, 0.0, 8.0, 4.0]))
         .expect("the host makes a rectangle");
     // SAFETY: the handle is live for the call.
@@ -1963,9 +1963,9 @@ fn a_null_scene_answers_an_empty_cascade_plan() {
 /// `tilemap.rb`; these are the calls behind it.
 mod tilemap_layers {
     use super::*;
-    use susanoo_ruby::scene::Kind as SceneKind;
-    use susanoo_ruby::sprite::SpriteObjects;
-    use susanoo_ruby::tilemap::{TilemapObjects, VX_BITMAPS, reference as tilemap_ref};
+    use crate::scene::Kind as SceneKind;
+    use crate::sprite::SpriteObjects;
+    use crate::tilemap::{TilemapObjects, VX_BITMAPS, reference as tilemap_ref};
 
     /// The record list the prepare walks is the process's, so the tests that
     /// read it take this lock: one at a time, as the engine runs them.

@@ -383,6 +383,7 @@ dependencies = [
  "magnus",
  "rb-sys",
  "susanoo-ruby",
+ "susanoo-scene",
 ]
 
 [[package]]

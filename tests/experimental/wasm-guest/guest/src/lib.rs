@@ -33,12 +33,16 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 
 use magnus::Ruby;
+use susanoo_ruby::bitmap::{Reply, Request};
 use susanoo_ruby::engine::{self, EngineRuby};
+use susanoo_ruby::scene_records::{self as scene, SceneEnvironment};
 use susanoo_ruby::value_records::HOST_VALUES;
+use susanoo_scene::{scene::Scene, tilemap::AtlasOp};
 
 // ---------------------------------------------------------------------------
 // The classes
@@ -51,10 +55,56 @@ unsafe extern "C" fn rgss_version() -> c_int {
 }
 
 static ENGINE: EngineRuby = EngineRuby { rgss_version };
+static SCREEN: AtomicPtr<Scene> = AtomicPtr::new(std::ptr::null_mut());
+static NEXT_TEXTURE: AtomicI32 = AtomicI32::new(1);
+struct Headless;
 
-/// Defines the classes, as `crate::define` does on the native side — the same
-/// order, minus the classes whose objects a WASI guest does not have.
+impl SceneEnvironment for Headless {
+    fn screen_record(&self) -> *mut c_void {
+        SCREEN.load(Ordering::Relaxed).cast()
+    }
+    fn screen_size(&self) -> [i32; 2] {
+        [640, 480]
+    }
+    fn new_texture(&self) -> i32 {
+        NEXT_TEXTURE.fetch_add(1, Ordering::Relaxed)
+    }
+    fn free_texture(&self, _id: i32) {}
+    fn max_texture(&self) -> i32 {
+        4096
+    }
+    fn atlas(&self, _ops: &[AtlasOp]) {}
+    fn bitmap(&self, _id: i32, _packet: &Request) -> Result<Reply, String> {
+        Err("bitmap device is not connected in this probe".into())
+    }
+    fn smooth_scaling(&self) -> [i32; 2] {
+        [0, 0]
+    }
+    fn framebuffer_scaling(&self) -> f64 {
+        1.0
+    }
+    fn log(&self, message: &str) {
+        eprintln!("{message}");
+    }
+}
+
+/// Defines the selected production classes, sharing their scene records with
+/// the native engine. The device services above are intentionally headless.
 fn define_classes() -> Result<(), String> {
+    // SAFETY: this is a fresh guest VM; its screen record owns its lifetime.
+    let screen = unsafe { (scene::HOST_SCENE.scene_create)(std::ptr::null_mut()) };
+    if screen.is_null() {
+        return Err("could not create the screen record".into());
+    }
+    SCREEN.store(screen, Ordering::Relaxed);
+    unsafe { (scene::HOST_SCENE.scene_set_rect)(screen, 0, 0, 640, 480) };
+    scene::install_environment(&Headless);
+    susanoo_ruby::scene::install(&scene::HOST_SCENES);
+    susanoo_ruby::sprite::install(&scene::HOST_SPRITES);
+    susanoo_ruby::plane::install(&scene::HOST_PLANES);
+    susanoo_ruby::viewport::install(&scene::HOST_VIEWPORTS);
+    susanoo_ruby::window::install(&scene::HOST_WINDOWS);
+    susanoo_ruby::tilemap::install(&scene::HOST_TILEMAPS);
     susanoo_ruby::values::install(&HOST_VALUES);
     engine::install(&ENGINE);
     // SAFETY: the VM is up and this is the thread that owns it.
@@ -62,7 +112,8 @@ fn define_classes() -> Result<(), String> {
     susanoo_ruby::exceptions::define(&ruby, 3).map_err(|error| error.to_string())?;
     susanoo_ruby::define_values(&ruby).map_err(|error| error.to_string())?;
     susanoo_ruby::etc::define(&ruby).map_err(|error| error.to_string())?;
-    susanoo_ruby::table::define(&ruby).map_err(|error| error.to_string())
+    susanoo_ruby::table::define(&ruby).map_err(|error| error.to_string())?;
+    susanoo_ruby::scene::define(&ruby).map_err(|error| error.to_string())
 }
 
 #[unsafe(no_mangle)]

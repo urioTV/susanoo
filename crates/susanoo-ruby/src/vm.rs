@@ -119,7 +119,7 @@ impl Vm {
             let mut argc: c_int = 0;
             let mut argv: *mut *mut c_char = ptr::null_mut();
             rb_sys::ruby_sysinit(&mut argc, &mut argv);
-            rb_sys::ruby_init_stack(&mut stack_marker as *mut VALUE);
+            rb_sys::ruby_init_stack((&mut stack_marker as *mut VALUE).cast());
             rb_sys::ruby_init();
         }
 

@@ -12,7 +12,16 @@ begin
   raise 'Color data lost' unless [color.red, color.green, color.blue, color.alpha] == [20, 40, 60, 80]
   channels = [tone.red, tone.green, tone.blue, tone.gray]
   raise "Tone data lost: #{channels.inspect}" unless channels == [-12, 31, 2, 3]
-  "alive|#{table.xsize},#{table.ysize},#{table.zsize}|#{table[0, 0, 0]}"
+  viewport = Viewport.new(rect)
+  sprite = Sprite.new(viewport)
+  sprite.x, sprite.y, sprite.z = -12, 31, 2
+  sprite.tone = tone
+  raise 'Sprite values lost' unless [sprite.x, sprite.y, sprite.z, sprite.tone.red] == [-12, 31, 2, -12]
+  raise 'Sprite lost its parent' unless sprite.viewport.equal?(viewport)
+  sprite.dispose
+  raise 'Sprite disposal lost' unless sprite.disposed?
+  viewport.dispose
+  "alive|#{table.xsize},#{table.ysize},#{table.zsize}|#{table[0, 0, 0]}|sprite"
 rescue StandardError => error
   "failed: #{error.class}: #{error.message}"
 end
