@@ -8,6 +8,13 @@ repository.workspace = true
 publish.workspace = true
 description = "RGSS classes written in Rust, defined into the engine's Ruby VM"
 
+[features]
+default = []
+# Compile only the value classes (`binding`, `engine`, `etc`, `exceptions`,
+# `table`, `typed`, `values`) for a WASI guest, where the host classes (device,
+# files, scenes) do not exist. See `tests/experimental/wasm-guest`.
+guest = []
+
 [dependencies]
 # The engine embeds libruby (mkxp-z's Ruby 3.1 fork) and starts the VM;
 # these classes only define themselves into it.

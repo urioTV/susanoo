@@ -37,36 +37,63 @@
 //!
 //! See `docs/rust-engine.md`, "Ruby bindings in Rust", for the recipe.
 
+// The classes whose objects, files and devices the host owns. With the
+// `guest` feature they are not compiled at all: the WASI guest
+// (`tests/experimental/wasm-guest`) links only the value classes, whose
+// objects it stores itself through [`values::ValueObjects`].
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod audio;
 pub mod binding;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod bitmap;
 pub mod engine;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod engine_module;
 pub mod etc;
 pub mod exceptions;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod filesystem;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod font;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod graphics;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod host;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod http;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod input;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod miniffi;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod plane;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod runner;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod scene;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod sprite;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod status;
 pub mod table;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod tilemap;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod tilemap_vx;
 pub mod typed;
 pub mod values;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod viewport;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod vm;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod window;
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod window_vx;
 
-use magnus::{Error, Ruby, function, prelude::*};
+use magnus::{Error, Ruby};
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
+use magnus::{function, prelude::*};
 
 /// Defines `Color`, `Tone`, `Rect` and `Table`: the classes, their typed data
 /// and their allocators ([`typed`]). The engine calls this before its font
@@ -84,6 +111,7 @@ pub fn define_values(ruby: &Ruby) -> Result<(), Error> {
 ///
 /// The engine calls this from its own bootstrap, so the engine's table is
 /// installed here too: the class looks the RGSS version up while it is defined.
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub fn define_font(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Error> {
     engine::install(engine);
     font::define_class(ruby)
@@ -94,6 +122,7 @@ pub fn define_font(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(
 /// classes and `Font` (a new bitmap makes Font objects while it starts) and
 /// before the scene classes. The engine calls this from its own bootstrap, so
 /// the engine's table is installed here too.
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub fn define_bitmap(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Error> {
     engine::install(engine);
     bitmap::define(ruby)
@@ -114,6 +143,7 @@ pub fn define_exceptions(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Re
 ///
 /// `engine` is the engine's table (`mkxpz_engine_ruby`); it is installed first,
 /// so the methods defined here can reach the engine's objects.
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub fn define(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Error> {
     engine::install(engine);
     // SAFETY: the engine's table is static and installed above.
@@ -140,6 +170,7 @@ pub fn define(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Er
 }
 
 /// `Susanoo.engine`: which side answered, for scripts and tests.
+#[cfg(not(all(target_os = "wasi", feature = "guest")))]
 fn engine_name() -> &'static str {
     "rust"
 }

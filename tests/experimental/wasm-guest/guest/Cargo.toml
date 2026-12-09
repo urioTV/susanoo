@@ -1,0 +1,33 @@
+# The WASI guest of the probe (see ../README.md): CRuby 3.4.1 for
+# wasm32-wasip1 with the real `Table` of `crates/susanoo-ruby` linked in.
+#
+# Deliberately NOT a member of the root workspace: it builds for another
+# target with another Ruby (the pinned upstream `wasm32-wasi` build, not
+# mkxp-z's 3.1 fork), has its own lockfile, and must not change what
+# `cargo clippy --workspace` compiles.
+[package]
+name = "susanoo-wasm-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "CRuby/WASI guest with the real Table class of susanoo-ruby (probe)"
+license = "GPL-3.0-or-later"
+
+[lib]
+# A static archive, linked into the module by `check.sh` with wasi-sdk's clang:
+# the crate type that turns into a WASI *reactor* is a link decision
+# (`-mexec-model=reactor`), and rustc's `cdylib` makes a shared wasm that
+# imports its memory instead.
+crate-type = ["staticlib"]
+
+[dependencies]
+# The classes themselves: `--features guest` compiles the value classes only.
+susanoo-ruby = { path = "../../../../crates/susanoo-ruby", default-features = false, features = ["guest"] }
+# The `Table` object the Ruby class wraps (dependency-free, wasm32-wasip1 ok).
+susanoo-scene = { path = "../../../../crates/susanoo-scene" }
+magnus = { version = "0.9", features = ["embed", "rb-sys"] }
+# clang links the pinned Ruby archive once in check.sh. Cargo still generates
+# the bindings from the target headers but must not bundle the archive itself.
+rb-sys = { version = "0.9.124", features = ["no-link-ruby"] }
+
+[workspace]

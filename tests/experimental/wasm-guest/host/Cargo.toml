@@ -1,0 +1,29 @@
+# The host of the guest probe (see ../README.md): a native Rust process that
+# boots the guest's CRuby/WASI module in an interpreter (`wasmi`) and drives the
+# guest's own small export set.
+#
+# Deliberately NOT a workspace member, like the guest: it pulls a WebAssembly
+# runtime, and `cargo clippy --workspace` must not compile one.
+[package]
+name = "susanoo-wasm-guest-host"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "wasmi host for the CRuby/WASI guest that links the real Table class (probe)"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "host"
+path = "src/main.rs"
+
+[dependencies]
+# The same runtime the pinned ruby+stdlib reactor probe chose (see
+# ../wasm-rust-host/README.md, *The runtime decision*): a pure-Rust
+# interpreter with no JIT (no executable memory on Android) and WASI preview 1
+# from `wasi-common`.
+wasmi = "2.0.5"
+wasmi_wasi = "2.0.5"
+# `WasiFile` is a wiggle trait; the stdout/stderr capture implements it.
+wiggle = { version = "36", default-features = false }
+
+[workspace]
