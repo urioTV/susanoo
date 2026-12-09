@@ -1670,6 +1670,8 @@ dependencies = [
  "libc",
  "magnus",
  "rb-sys",
+ "susanoo-core",
+ "susanoo-scene",
 ]
 
 [[package]]

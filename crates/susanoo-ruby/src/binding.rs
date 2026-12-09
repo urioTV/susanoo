@@ -317,14 +317,16 @@ fn kind_of(value: Value) -> Kind {
 
 /// The value of a Fixnum (`FIX2LONG`): its tagged word shifted right.
 fn fixnum_value(value: Value) -> i64 {
-    (value.as_raw() as i64) >> 1
+    // Sign-extend the tagged word at VALUE's width before widening. On wasm32
+    // a negative Fixnum stored in VALUE would otherwise widen as positive.
+    ((value.as_raw() as isize) >> 1) as i64
 }
 
 /// `NUM2LONG` for a Float, with Ruby's own range errors.
 fn num2long(value: Value) -> Result<i64, Error> {
     let raw = value.as_raw();
     let n = protect_raw(|| unsafe { rb_sys::rb_num2long(raw) as VALUE })?;
-    Ok(n.as_raw() as i64)
+    Ok(n.as_raw() as isize as i64)
 }
 
 /// One argument after its format letter has been applied.

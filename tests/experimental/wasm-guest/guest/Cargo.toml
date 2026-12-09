@@ -23,8 +23,6 @@ crate-type = ["staticlib"]
 [dependencies]
 # The classes themselves: `--features guest` compiles the value classes only.
 susanoo-ruby = { path = "../../../../crates/susanoo-ruby", default-features = false, features = ["guest"] }
-# The `Table` object the Ruby class wraps (dependency-free, wasm32-wasip1 ok).
-susanoo-scene = { path = "../../../../crates/susanoo-scene" }
 magnus = { version = "0.9", features = ["embed", "rb-sys"] }
 # clang links the pinned Ruby archive once in check.sh. Cargo still generates
 # the bindings from the target headers but must not bundle the archive itself.

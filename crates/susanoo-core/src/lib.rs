@@ -24,6 +24,8 @@ pub mod detect;
 pub mod engine;
 pub mod entry;
 pub mod key_latch;
+// The native host owns directory scans and its on-disk listing cache.
+#[cfg(not(target_os = "wasi"))]
 pub mod pathcache;
 pub mod region;
 pub mod rgss_data;

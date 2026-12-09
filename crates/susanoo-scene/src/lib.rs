@@ -24,6 +24,7 @@ pub mod table;
 pub mod tileatlas;
 pub mod tilemap;
 pub mod tilemap_vx;
+pub mod values;
 pub mod viewport;
 pub mod window;
 pub mod window_vx;

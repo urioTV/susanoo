@@ -17,6 +17,7 @@ Clang finds `wasm-opt` on `PATH` and runs it by itself at `-O2`. That extra
 pass was reproduced causing a trap on Asyncify rewind inside the reactor.
 The script isolates the linker's PATH, and instruments before optimizing.
 
-The temporary `ValueObjects` adapter stores only `Table` and does not provide
-its Marshal encoding. The remaining RGSS classes, game runner, rendering and
-save states are not implemented by this probe.
+The guest shares the native `ValueObjects` adapter. It round-trips the four
+value classes (`Table`, `Rect`, `Color`, and `Tone`) through Ruby Marshal. The
+remaining RGSS classes, game runner, rendering and save states are not
+implemented by this probe.

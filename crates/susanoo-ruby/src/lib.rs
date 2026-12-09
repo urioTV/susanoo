@@ -81,6 +81,7 @@ pub mod tilemap;
 #[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod tilemap_vx;
 pub mod typed;
+pub mod value_records;
 pub mod values;
 #[cfg(not(all(target_os = "wasi", feature = "guest")))]
 pub mod viewport;

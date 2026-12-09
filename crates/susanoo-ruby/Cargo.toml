@@ -16,6 +16,8 @@ default = []
 guest = []
 
 [dependencies]
+susanoo-core.workspace = true
+susanoo-scene = { path = "../susanoo-scene" }
 # The engine embeds libruby (mkxp-z's Ruby 3.1 fork) and starts the VM;
 # these classes only define themselves into it.
 magnus = { version = "0.9", features = ["embed", "rb-sys"] }
