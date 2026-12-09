@@ -1,0 +1,18 @@
+# Probe: run a precompiled (AOT) CRuby WASI module with wasmtime's runtime on
+# Android. Not a workspace member; own lockfile.
+[package]
+name = "susanoo-wasm-wasmtime-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "wtprobe"
+path = "src/main.rs"
+
+[dependencies]
+wasmtime = { version = "36", default-features = false, features = ["runtime", "std", "cranelift"] }
+wasmtime-wasi = "36"
+
+[workspace]
