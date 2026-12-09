@@ -1,5 +1,6 @@
 //! Developer-only offscreen driver for the full WASI engine.
 
+use std::io::Write;
 use std::path::Path;
 
 use susanoo::wasm_host::{Game, Mounts, engine};
@@ -33,8 +34,18 @@ fn main() -> Result<()> {
             let smoke = std::env::var_os("SUSANOO_GUEST_SMOKE").is_some();
             let preload = smoke.then_some("WASM_SMOKE = true");
             let mut game = Game::boot(&module, mounts, &[], preload)?;
+            // Fixed identity for the same-build smoke fixture only; the
+            // production frontend must bind to actual content fingerprints.
+            let test_identity = [0x55; 32];
+            if let Some(path) = std::env::var_os("SUSANOO_GUEST_LOAD_STATE") {
+                game.restore_state(&test_identity, &std::fs::read(path)?)?;
+            }
             let mut pixels = Vec::new();
-            let mut audio = [0.0; 1600];
+            let mut audio = [0.0f32; 1600];
+            let mut audio_dump = std::env::var_os("SUSANOO_GUEST_AUDIO_DUMP")
+                .map(std::fs::File::create)
+                .transpose()?
+                .map(std::io::BufWriter::new);
             let mut count = 0;
             let mut request = None;
             let mut audible = false;
@@ -58,6 +69,11 @@ fn main() -> Result<()> {
                 }
                 game.mix(&mut audio)?;
                 audible |= audio.iter().any(|sample| sample.abs() > 0.001);
+                if let Some(output) = &mut audio_dump {
+                    for sample in audio {
+                        output.write_all(&sample.to_le_bytes())?;
+                    }
+                }
                 count += 1;
             }
             let (width, height) = susanoo::render::capture_screen_rgba(&mut pixels)
@@ -87,6 +103,11 @@ fn main() -> Result<()> {
                 {
                     return Err(wasmtime::Error::msg("unexpected smoke test frame"));
                 }
+            }
+            if let Some(path) = std::env::var_os("SUSANOO_GUEST_SAVE_STATE") {
+                let mut output = std::io::BufWriter::new(std::fs::File::create(path)?);
+                game.save_state(&test_identity, &mut output)?;
+                output.flush()?;
             }
             image::save_buffer(capture, &pixels, width, height, image::ColorType::Rgba8)?;
             println!("Guest stepped {count} frames, captured {width}x{height}");

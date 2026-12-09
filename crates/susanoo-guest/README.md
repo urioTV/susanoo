@@ -21,9 +21,11 @@ codec in `susanoo-app/src/atlas_codec.rs`.
 
 The development host uses Wasmtime and WASI Preview 1. The game folder is
 mounted read-only at `/game`, separate data at `/data`, and the pinned Ruby
-standard library at `/usr`. Shader, filesystem and Ruby application state are
-not interchangeable: a usable save state must preserve both guest memory and
-state held by the native renderer and WASI adapter.
+standard library at `/usr`. The experimental checkpoint captures linear memory, the guest monotonic
+clock, native bitmap/texture contents and the composed frame. It verifies an
+idle Asyncify state and the root stack pointer. It refuses to save while a
+non-preopened WASI descriptor is live or after descriptors were renumbered;
+reopening persistent descriptors is not implemented.
 
 ## Smoke test
 
@@ -32,6 +34,9 @@ See `tests/experimental/wasm-wasmtime/check-engine.sh`. It takes the trusted
 archive (under `target/wasm-guest/sysroot`). The test runs generated game script
 packs through the full engine without opening a desktop window.
 
-This path is not yet a replacement for the shipped native runtime. Packaging,
-companion routing, several platform services, and the complete state serializer
-are still in development.
+`tests/experimental/wasm-wasmtime/check-state.sh` compares a 13-frame control
+against a 5+3+5 run in three processes. It checks the final Vulkan image,
+every mixed audio sample and rejection of an open file descriptor.
+
+This path is not yet a replacement for the shipped native runtime. JNI,
+platform parity and the public libretro save-state ABI are still in development.

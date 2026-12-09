@@ -126,11 +126,13 @@ LINK_FLAGS=(
   -mexec-model=reactor
   -Wl,--stack-first
   -Wl,-z,stack-size=16777216
+  -Wl,--export=__stack_pointer
+  -Wl,--wrap=__wasi_path_open,--wrap=__wasi_fd_close,--wrap=__wasi_fd_renumber
 )
 for symbol in susanoo_guest_alloc susanoo_guest_free susanoo_guest_argument \
   susanoo_guest_preload susanoo_guest_boot susanoo_guest_step susanoo_guest_key susanoo_guest_audio \
   susanoo_guest_frame_rate susanoo_guest_screen_size susanoo_guest_reset \
-  susanoo_guest_status_ptr susanoo_guest_status_len; do
+  susanoo_guest_status_ptr susanoo_guest_status_len susanoo_guest_can_snapshot; do
   LINK_FLAGS+=("-Wl,--export=$symbol")
 done
 export CARGO_TARGET_DIR="$GUEST_ROOT/target"
@@ -180,7 +182,7 @@ say "linking $RAW"
 # wasi-sdk's clang runs any wasm-opt on PATH at -O2 by itself; optimising
 # before Asyncify breaks the rewinds, so the link sees only the SDK.
 PATH="$WASI_SDK/bin" "$WASI_SDK/bin/clang" "${LINK_FLAGS[@]}" -o "$RAW" \
-  "$HERE/threads.c" "$HERE/extensions.c" "$ARCHIVE" "$OUT/ruby-zlib.o" \
+  "$HERE/threads.c" "$HERE/extensions.c" "$HERE/descriptors.c" "$ARCHIVE" "$OUT/ruby-zlib.o" \
   "$RUBY_PREFIX/lib/libruby-static.a" "${ZLIB_OBJECTS[@]}" "${EXT_OBJECTS[@]}" \
   -lwasi-emulated-mman -lwasi-emulated-signal -lwasi-emulated-getpid \
   -lwasi-emulated-process-clocks -lm 1>&2

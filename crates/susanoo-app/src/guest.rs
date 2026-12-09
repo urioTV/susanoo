@@ -19,7 +19,7 @@
 //! performs the unwinds and rewinds. The exports below are that wrapper and
 //! nothing more.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int};
 
 use magnus::{RModule, Ruby, Value, function, prelude::*};
@@ -27,6 +27,8 @@ use magnus::{RModule, Ruby, Value, function, prelude::*};
 use crate::startup_host::GuestRun;
 
 unsafe extern "C" {
+    fn susanoo_guest_no_open_files() -> c_int;
+
     /// `wasm/runtime.c`: runs `main` inside the Asyncify unwind/rewind loop.
     fn rb_wasm_rt_start(
         main: unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int,
@@ -51,6 +53,7 @@ thread_local! {
     static GUEST: RefCell<Option<Guest>> = const { RefCell::new(None) };
     static ARGUMENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static STATUS: RefCell<String> = const { RefCell::new(String::new()) };
+    static FRAME_BOUNDARY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The Ruby half of the stepping: the game's fiber and the transfers.
@@ -177,9 +180,10 @@ pub(crate) fn frame_boundary() {
     }
     // SAFETY: the frame cycle runs on the VM's thread, inside the game's fiber.
     let ruby = unsafe { Ruby::get_unchecked() };
-    if let Err(error) =
-        guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, Value>("frame", ()))
-    {
+    FRAME_BOUNDARY.set(true);
+    let result = guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, Value>("frame", ()));
+    FRAME_BOUNDARY.set(false);
+    if let Err(error) = result {
         record_failure(format!("the frame boundary: {error}"));
     }
 }
@@ -290,6 +294,13 @@ pub unsafe extern "C" fn susanoo_guest_audio(out: *mut f32, frames: usize) {
     // SAFETY: the caller's contract.
     let samples = unsafe { std::slice::from_raw_parts_mut(out, frames * 2) };
     crate::audio::pull_stereo(samples);
+}
+
+/// True only at a suspended frame without unsnapshotable WASI descriptors.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_can_snapshot() -> i32 {
+    // SAFETY: the WASI guest's descriptor tracker only reads its own state.
+    i32::from(FRAME_BOUNDARY.get() && unsafe { susanoo_guest_no_open_files() } != 0)
 }
 
 /// The game's frame rate.

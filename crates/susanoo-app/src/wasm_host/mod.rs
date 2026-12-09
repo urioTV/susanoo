@@ -3,15 +3,18 @@
 
 mod companion;
 mod gpu;
+mod state;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use wasmtime::{
     Config, Engine, Instance, Linker, Memory, Module, Result, Store, StoreLimits,
     StoreLimitsBuilder, TypedFunc,
 };
 use wasmtime_wasi::preview1::{self, WasiP1Ctx};
-use wasmtime_wasi::{DirPerms, FilePerms, WasiCtxBuilder};
+use wasmtime_wasi::{DirPerms, FilePerms, HostMonotonicClock, WasiCtxBuilder};
 
 const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
 const AUDIO_FRAMES: usize = 8192;
@@ -19,6 +22,28 @@ const AUDIO_FRAMES: usize = 8192;
 struct Host {
     wasi: WasiP1Ctx,
     limits: StoreLimits,
+}
+
+/// The guest's monotonic clock keeps its epoch across a restore, so the
+/// Instant values already in the game never see a reboot or process restart.
+#[derive(Clone)]
+struct Clock(Arc<Mutex<(Instant, u64)>>);
+
+impl Clock {
+    fn set(&self, nanos: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = (Instant::now(), nanos);
+    }
+}
+
+impl HostMonotonicClock for Clock {
+    fn resolution(&self) -> u64 {
+        1
+    }
+
+    fn now(&self) -> u64 {
+        let (origin, offset) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        offset.saturating_add(origin.elapsed().as_nanos().try_into().unwrap_or(u64::MAX))
+    }
 }
 
 /// The host paths exposed to the module. None of these paths are exposed under
@@ -54,6 +79,12 @@ pub struct Game {
     size: TypedFunc<u32, ()>,
     rate: TypedFunc<(), i32>,
     reset: TypedFunc<(), ()>,
+    can_snapshot: TypedFunc<(), i32>,
+    asyncify: TypedFunc<(), i32>,
+    stack: wasmtime::Global,
+    root_stack: i32,
+    clock: Clock,
+    started: bool,
 }
 
 impl Game {
@@ -73,8 +104,10 @@ impl Game {
             ));
         }
         let engine = module.engine();
+        let clock = Clock(Arc::new(Mutex::new((Instant::now(), 0))));
         let mut builder = WasiCtxBuilder::new();
         builder
+            .monotonic_clock(clock.clone())
             .inherit_stdout()
             .inherit_stderr()
             .env("HOME", "/data")
@@ -142,6 +175,10 @@ impl Game {
         }
         crate::render::install();
         let boot = instance.get_typed_func::<(), i32>(&mut store, "susanoo_guest_boot")?;
+        let stack = instance
+            .get_global(&mut store, "__stack_pointer")
+            .ok_or_else(|| wasmtime::Error::msg("missing guest stack pointer"))?;
+        let root_stack = stack.get(&mut store).unwrap_i32();
         let mut game = Self {
             step: instance.get_typed_func(&mut store, "susanoo_guest_step")?,
             key: instance.get_typed_func(&mut store, "susanoo_guest_key")?,
@@ -149,6 +186,12 @@ impl Game {
             size: instance.get_typed_func(&mut store, "susanoo_guest_screen_size")?,
             rate: instance.get_typed_func(&mut store, "susanoo_guest_frame_rate")?,
             reset: instance.get_typed_func(&mut store, "susanoo_guest_reset")?,
+            can_snapshot: instance.get_typed_func(&mut store, "susanoo_guest_can_snapshot")?,
+            asyncify: instance.get_typed_func(&mut store, "asyncify_get_state")?,
+            stack,
+            root_stack,
+            clock,
+            started: false,
             store,
             instance,
             memory,
@@ -188,6 +231,7 @@ impl Game {
 
     /// Runs one frame. `false` marks a clean exit, not a trap or script error.
     pub fn step(&mut self) -> Result<bool> {
+        self.started = true;
         if self.step.call(&mut self.store, ())? != 0 {
             return Ok(true);
         }
@@ -221,6 +265,74 @@ impl Game {
     /// Requests the game's normal F12-style reset.
     pub fn reset(&mut self) -> Result<()> {
         self.reset.call(&mut self.store, ())
+    }
+
+    fn idle_stack(&mut self) -> Result<bool> {
+        Ok(self.asyncify.call(&mut self.store, ())? == 0
+            && self.stack.get(&mut self.store).i32() == Some(self.root_stack))
+    }
+
+    /// Writes a bounded checkpoint at a completed frame. The identity must
+    /// include the exact guest build and all relevant immutable game files.
+    pub fn save_state(&mut self, identity: &[u8; 32], out: impl std::io::Write) -> Result<()> {
+        if !self.started || !self.idle_stack()? || self.can_snapshot.call(&mut self.store, ())? == 0
+        {
+            return Err(wasmtime::Error::msg(
+                "not a saveable WASM frame (active frame or open files)",
+            ));
+        }
+        let clock = self.clock.now();
+        let memory = self.memory.data(&self.store);
+        let budget = MEMORY_LIMIT.saturating_sub(memory.len());
+        let renderer = crate::render::wasm_state::capture(budget)
+            .ok_or_else(|| wasmtime::Error::msg("cannot capture the WASM renderer"))?;
+        state::write(
+            out,
+            identity,
+            state::Snapshot {
+                memory,
+                clock,
+                renderer,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Loads a checkpoint into a fresh instance using the same game mounts.
+    /// A failed in-place write makes this instance unusable; drop it on error.
+    pub fn restore_state(&mut self, identity: &[u8; 32], bytes: &[u8]) -> Result<()> {
+        if self.started || !self.idle_stack()? {
+            return Err(wasmtime::Error::msg(
+                "WASM state needs a fresh game instance",
+            ));
+        }
+        let saved = state::read(bytes, identity)
+            .ok_or_else(|| wasmtime::Error::msg("invalid or incompatible WASM state"))?;
+        let page = self.memory.page_size(&self.store) as usize;
+        let live = self.memory.data_size(&self.store);
+        let extra = saved
+            .memory
+            .len()
+            .checked_sub(live)
+            .filter(|n| n.is_multiple_of(page))
+            .ok_or_else(|| wasmtime::Error::msg("incompatible WASM memory size"))?;
+        if extra != 0 {
+            self.memory.grow(&mut self.store, (extra / page) as u64)?;
+        }
+        self.memory.write(&mut self.store, 0, saved.memory)?;
+        self.started = true;
+        if self.can_snapshot.call(&mut self.store, ())? == 0 {
+            return Err(wasmtime::Error::msg(
+                "WASM state does not contain a saveable frame",
+            ));
+        }
+        if !crate::render::wasm_state::restore(saved.renderer) {
+            return Err(wasmtime::Error::msg(
+                "invalid or incompatible WASM renderer state",
+            ));
+        }
+        self.clock.set(saved.clock);
+        Ok(())
     }
 
     /// Pulls interleaved stereo samples at 48 kHz.

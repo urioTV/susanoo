@@ -2544,6 +2544,10 @@ pub(crate) fn swap_interval(interval: i32) -> i32 {
     unsafe { set_swap_interval(std::ptr::null_mut(), interval) }
 }
 
+#[cfg(feature = "wasm-host")]
+#[path = "wasm_host/render_state.rs"]
+pub(crate) mod wasm_state;
+
 #[cfg(test)]
 #[path = "render_gpu_tests.rs"]
 mod gpu_tests;
