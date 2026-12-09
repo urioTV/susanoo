@@ -13,34 +13,14 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=${SPIKE_ROOT:-/tmp/susanoo-wasm-state}
-RUBY_PKG=@ruby/3.4-wasm-wasi
-RUBY_VER=2.10.1
-GLUE_PKG=@ruby/wasm-wasi@${RUBY_VER}
-WASI_PKG=@bjorn3/browser_wasi_shim@0.4.2
+# shellcheck source=bootstrap.sh
+source "$HERE/bootstrap.sh"
 
-# Node is only in the devshells; borrow it from nixpkgs when it is missing.
-if ! command -v node >/dev/null 2>&1; then
-  exec nix shell nixpkgs#nodejs --option builders '' --command "$0" "$@"
-fi
-
-mkdir -p "$ROOT/pkg" "$ROOT/app" "$ROOT/out"
-
-if [ ! -f "$ROOT/ruby+stdlib.wasm" ]; then
-  echo "[run] fetching ${RUBY_PKG}@${RUBY_VER} (about 30 MB) into $ROOT/pkg"
-  (cd "$ROOT/pkg" && npm pack --silent "${RUBY_PKG}@${RUBY_VER}" >/dev/null &&
-    tar xzf "ruby-3.4-wasm-wasi-${RUBY_VER}.tgz" &&
-    cp package/dist/ruby+stdlib.wasm "$ROOT/ruby+stdlib.wasm")
-fi
-
-if [ ! -d "$ROOT/app/node_modules/@ruby/wasm-wasi" ]; then
-  echo "[run] installing the JS glue (${GLUE_PKG}) into $ROOT/app"
-  (cd "$ROOT/app" && printf '{"type":"module"}\n' >package.json &&
-    npm install --silent --no-audit --no-fund "$GLUE_PKG" "$WASI_PKG" >/dev/null)
-fi
+spike_require_node
+spike_prepare_runtime
 
 cp "$HERE/ruby_state.mjs" "$HERE/midstack.mjs" "$ROOT/app/"
 
-export RUBY_WASM="$ROOT/ruby+stdlib.wasm"
 export SPIKE_DIR="$ROOT/out"
 rm -rf "$SPIKE_DIR"
 mkdir -p "$SPIKE_DIR"

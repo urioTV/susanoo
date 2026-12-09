@@ -22,8 +22,13 @@ without `Marshal` and without a native process dump?
   host-initiated `asyncify_start_unwind` made from inside `fd_write` finds no
   unwind check after the imported call, saves no stack frame and traps
   (`RuntimeError: unreachable`). See *Blocker* below.
-- `Fiber.yield` is not a host-visible pause either: the module unwinds and
-  rewinds internally inside the `rb-eval-string-protect` call.
+- `Fiber.yield` is not a host-visible pause *by itself*: when a fiber yields
+  while a host call is in flight, the module unwinds and rewinds internally
+  inside the `rb-eval-string-protect` call. A yield the host itself asks for by
+  resuming a guest fiber does return to the host — that is the separate, proven
+  seam in **[`FRAMES.md`](FRAMES.md)**: an RGSS-shaped loop with
+  `Graphics.update` = `Fiber.yield`, stepped once per frame by the host, saved
+  and restored across processes.
 
 ## What runs
 
@@ -40,15 +45,18 @@ is used; the pinned binary is the upstream CRuby WASI build.
 ## Reproduce
 
 ```sh
-tests/experimental/wasm-state/run.sh
+tests/experimental/wasm-state/run.sh        # this probe: cross-process state
+tests/experimental/wasm-state/run-frames.sh # FRAMES.md: frame yield per eval
 ```
 
+- Both share `bootstrap.sh` and one cache, so the download happens once.
 - Needs network for `npm pack` / `npm install` (about 30 MB, cached under
   `$SPIKE_ROOT`, default `/tmp/susanoo-wasm-state`).
 - Uses `nix shell nixpkgs#nodejs --option builders ''` if `node` is not on PATH.
-- Runtime after the download: about 5 s on the desktop host.
+- Runtime after the download: a few seconds on the desktop host (both probes).
 - Artefacts: `/tmp/susanoo-wasm-state/out/` (`snapshot-*.mem`, `snapshot-*.json`,
-  per-mode stdout, `midstack.log`).
+  per-mode stdout, `midstack.log`) and `/tmp/susanoo-wasm-state/out-frames/`
+  (`frames-*.mem`, `nested-*.mem`, per-mode stdout).
 
 ## What the probe does
 
@@ -192,3 +200,13 @@ that is not in Ruby's linear memory:
 6. **Size/format work later.** 70 MiB per bare VM is the baseline; zero-page
    elision and compression are the obvious next steps, but only once the
    resource table and manifest exist.
+
+## Follow-up: the frame seam, proven end to end in `FRAMES.md`
+
+This probe only shows *state* survives. The next spike in this directory takes
+the boundary above and makes it the engine's frame boundary: `Graphics.update`
+implemented as a guest-side `Fiber.yield` inside an unmodified RGSS loop, one
+host `rb-eval-string-protect` step per frame, snapshots taken at a dialog frame
+and at a battle frame, restored in fresh processes with the host-owned resource
+table and manifest, plus a nested-fiber probe. See **[`FRAMES.md`](FRAMES.md)**
+and run `tests/experimental/wasm-state/run-frames.sh`.
