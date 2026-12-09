@@ -20,9 +20,11 @@ crate-type = ["cdylib", "rlib"]
 # `companion::enable_pokedaisy_preload`): a preload the host names is handed to
 # the engine instead of the launcher's own companion script, and the channel's
 # C ABI (`susanoo_companion_*`) is exported from this library too.
-default = ["pokedaisy-companion"]
+default = ["pokedaisy-companion", "wasm-runtime"]
 pokedaisy-companion = []
-# Experimental until Android and the full compatibility suite pass.
+# The game runs as a WASI module (`crates/susanoo-guest`); without it the core
+# refuses every game. On by default: `build.rs` embeds the module and the Ruby
+# standard library named by SUSANOO_GUEST_AOT / SUSANOO_GUEST_STDLIB.
 wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:sha2", "dep:tar", "dep:tempfile", "dep:walkdir", "dep:wasmtime"]
 
 [dependencies]

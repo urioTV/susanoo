@@ -16,18 +16,23 @@ An Android host must keep working exactly as before: this crate is a separate
 `cdylib`, no JNI symbol or engine behaviour changed, and the APK's
 `libsusanoo.so` is built by the same `android/compose/build-apk.sh`.
 
-## Experimental WASM build
+## The game runs as a WASM module
 
-`WASM_RUNTIME=1 ./crates/susanoo-libretro/build-android.sh` embeds the WASI
-engine as a Wasmtime AOT module together with the Ruby standard library. The
-build compiles the guest once, then precompiles it for each Android ABI. The
-core steps it on the libretro caller's thread; rendering, RetroPad mapping,
-callbacks and the companion mailbox remain native.
+`./crates/susanoo-libretro/build-android.sh` embeds the WASI engine
+(`crates/susanoo-guest`) as a Wasmtime AOT module together with the Ruby
+standard library. The build compiles the guest once, then precompiles the same
+module for each Android ABI. The core steps it on the libretro caller's thread;
+rendering (wgpu/Vulkan or GLES), RetroPad mapping, callbacks, audio output and
+the companion mailbox remain native.
+
+There is no other game runtime: `retro_load_game` boots the guest and refuses
+the game when the core has no module (a build without
+`SUSANOO_GUEST_AOT`/`SUSANOO_GUEST_STDLIB`). The host library still links
+mkxp-z's native CRuby because it shares the engine crate the guest is built
+from; no game code runs in it.
 
 The game is mounted read-only and the frontend's existing save directory is
-mounted at `/save`. The Android build still links native CRuby during the
-transition; the WASM guest has its own Ruby 3.4 module. Regular saves use the
-same frontend directory in both builds.
+mounted at `/save`. Regular saves use that directory.
 
 ### Save states
 
@@ -114,8 +119,8 @@ The core asks the frontend for:
 Hardware rendering (`SET_HW_RENDER`) is never requested, `retro_get_memory_data`
 and `retro_get_memory_size` answer null/0, and `retro_cheat_set`/
 `retro_cheat_reset` do nothing. `retro_reset` resets the game (F12's own path).
-Save states exist in the [WASM build](#experimental-wasm-build) only: in the
-native one `retro_serialize_size` is 0 and both serializer calls answer false.
+Save states are the guest's (see below): `retro_serialize_size` answers 0 while
+no frame can be saved.
 
 ## One frame per `retro_run`
 
@@ -169,10 +174,9 @@ The frontend's save directory owns everything the game writes:
   file system mount is what makes the assets load. Games that use
   `System.data_directory` (all the Essentials-based ones) are covered.
 
-Save states are the WASM build's (`WASM_RUNTIME` in *Experimental WASM
-build* below); the native build reports `retro_serialize_size` 0 and PokeDaisy's
-host then never takes one. Either way the engine's own saves are the game's
-saves.
+Save states are the guest's memory (see *Save states* above); a frame that
+cannot be saved reports `retro_serialize_size` 0 and PokeDaisy's host then never
+takes one. the engine's own saves are the game's saves.
 
 ## The engine's own data directory
 

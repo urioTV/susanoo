@@ -20,7 +20,8 @@
 #   STRIP           STRIP=0 keeps the symbols
 #   CARGO_TARGET_DIR  default android/out/target
 #   OUT             default android/out/libretro
-#   WASM_RUNTIME    1 to bundle the experimental WASI engine (default 0)
+#   WASM_RUNTIME    kept for old invocations; every build bundles the WASI
+#                   engine now, so only 1 (the default) is accepted
 #
 # Ruby is the engine's mkxp-z fork for the target ABI (runtime/ruby-android);
 # it is linked statically, as in the APK. The host Ruby only reads the target's
@@ -35,7 +36,7 @@ STRIP="${STRIP:-1}"
 OUT="${OUT:-$ROOT/android/out/libretro}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/android/out/target}"
 HOST_RUBY="$ROOT/runtime/ruby-host/install/bin/ruby"
-WASM_RUNTIME="${WASM_RUNTIME:-0}"
+WASM_RUNTIME="${WASM_RUNTIME:-1}"
 
 say() { printf '==> %s\n' "$*"; }
 fail() {
@@ -92,8 +93,10 @@ VRETRO="$VRETRO susanoo_companion_request susanoo_companion_request_result"
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)
 
-feature_flags=()
-if [ "$WASM_RUNTIME" = 1 ]; then
+[ "$WASM_RUNTIME" = 1 ] || fail "WASM_RUNTIME=0 is gone: the core runs the game as a WASI module"
+
+feature_flags=(--features wasm-runtime)
+if true; then
   export GUEST_ROOT="$ROOT/target/wasm-guest"
   export GUEST_OUT="$GUEST_ROOT/out"
   "$ROOT/crates/susanoo-guest/build-guest.sh"

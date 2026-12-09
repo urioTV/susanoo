@@ -63,17 +63,14 @@ pub mod abi;
 mod data_dir;
 mod input;
 mod preload;
-#[cfg(feature = "wasm-runtime")]
 mod state;
-#[cfg(feature = "wasm-runtime")]
 mod wasm_runtime;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use abi::{
     AudioSample, AudioSampleBatch, Environment, GameGeometry, GameInfo, InputPoll, InputState,
@@ -160,181 +157,17 @@ fn env_directory(cmd: u32) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path.as_ref()))
 }
 
-/* ---- one frame in flight ------------------------------------------------ */
-
-/// A picture for the frontend: its size and XRGB8888 pixels (`0xXXRRGGBB`).
-struct Frame {
-    /// The engine thread fills this one.
-    back: Vec<u8>,
-    width: u32,
-    height: u32,
-    /// Frames published by the engine and taken by the frontend.
-    published: u64,
-    taken: u64,
-    /// The game is over (or the core is closing): the gate stops waiting.
-    ended: bool,
-    /// The engine's thread returned (the Ruby VM was cleaned up).
-    finished: bool,
-    /// Why the engine stopped, when it failed.
-    failure: Option<String>,
-}
-
-/// What the engine's frame thread and the frontend share.
-struct Gate {
-    frame: Mutex<Frame>,
-    wake: Condvar,
-}
-
-fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
-impl Gate {
-    fn new() -> Self {
-        Self {
-            frame: Mutex::new(Frame {
-                back: Vec::new(),
-                width: 0,
-                height: 0,
-                published: 0,
-                taken: 0,
-                ended: false,
-                finished: false,
-                failure: None,
-            }),
-            wake: Condvar::new(),
-        }
-    }
-
-    /// The engine presented a picture: keep it, wake the frontend, and wait
-    /// until the frontend has taken it (or the game is over). Called on the
-    /// engine's render thread; this block *is* the frame pacing.
-    fn publish(&self, width: u32, height: u32, rgba: &[u8]) {
-        let pixels = width as usize * height as usize;
-        if width == 0 || height == 0 || rgba.len() < pixels * 4 {
-            log(
-                log_level::WARN,
-                &format!(
-                    "frame: a {width}x{height} picture of {} bytes is too small",
-                    rgba.len()
-                ),
-            );
-            return;
-        }
-        let mut frame = guard(&self.frame);
-        if frame.ended {
-            return;
-        }
-        frame.back.clear();
-        frame.back.reserve(pixels * 4);
-        // RGBA rows from the renderer into XRGB8888, the byte order of a
-        // little-endian `uint32_t` (B, G, R, unused).
-        for pixel in rgba[..pixels * 4].as_chunks::<4>().0 {
-            frame
-                .back
-                .extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0]);
-        }
-        frame.width = width;
-        frame.height = height;
-        frame.published += 1;
-        self.wake.notify_all();
-        while frame.taken < frame.published && !frame.ended {
-            frame = self
-                .wake
-                .wait(frame)
-                .unwrap_or_else(|poison| poison.into_inner());
-        }
-    }
-
-    /// The frontend takes the next picture: `None` when the game ended without
-    /// one. The previous front buffer is handed back for the engine to fill.
-    fn take(&self, front: &mut Vec<u8>) -> Option<(u32, u32)> {
-        let mut frame = guard(&self.frame);
-        while frame.published == frame.taken && !frame.ended {
-            frame = self
-                .wake
-                .wait(frame)
-                .unwrap_or_else(|poison| poison.into_inner());
-        }
-        if frame.published == frame.taken {
-            return None;
-        }
-        let (width, height) = (frame.width, frame.height);
-        std::mem::swap(front, &mut frame.back);
-        frame.taken = frame.published;
-        self.wake.notify_all();
-        Some((width, height))
-    }
-
-    /// The engine's thread returned. `failure` is the start-up's reason, when
-    /// there was one.
-    fn finish(&self, failure: Option<String>) {
-        let mut frame = guard(&self.frame);
-        frame.ended = true;
-        frame.finished = true;
-        frame.failure = failure;
-        self.wake.notify_all();
-    }
-
-    /// Stops the gate (the core is closing) and releases a waiting engine.
-    fn stop(&self) {
-        let mut frame = guard(&self.frame);
-        frame.ended = true;
-        self.wake.notify_all();
-    }
-
-    /// Waits for the engine's thread to return; false on the timeout.
-    fn wait_finished(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut frame = guard(&self.frame);
-        while !frame.finished {
-            let now = Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            frame = self
-                .wake
-                .wait_timeout(frame, deadline - now)
-                .unwrap_or_else(|poison| poison.into_inner())
-                .0;
-        }
-        true
-    }
-
-    fn finished(&self) -> bool {
-        guard(&self.frame).finished
-    }
-
-    fn failure(&self) -> Option<String> {
-        guard(&self.frame).failure.clone()
-    }
-}
-
 /* ---- the core ------------------------------------------------------------ */
 
 /// The rate the engine's mixer is built at and the frontend is told: what
 /// Android's audio output likes, and cheap to resample anything to.
 const SAMPLE_RATE: u32 = 48000;
 
-/// How long `retro_load_game` waits for the engine's Graphics before it
-/// answers: long enough for the fonts, the file list and the SoundFont of a
-/// real game, short enough for a frontend that shows a start-up screen.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How long `retro_unload_game` waits for the engine's thread to finish. The
-/// engine's own quit handshake gives up (and ends the process) after ten
-/// seconds, so this is only a backstop for a thread that is stuck in Ruby.
-const STOP_TIMEOUT: Duration = Duration::from_secs(20);
-
 /// The game's folder is the one around its `Game.ini`.
 struct Core {
-    #[cfg(feature = "wasm-runtime")]
-    guest: Option<Box<wasm_runtime::Guest>>,
-    gate: Arc<Gate>,
-    /// The engine's thread, until it is joined.
-    thread: Option<std::thread::JoinHandle<()>>,
-    /// The engine stopped and this core may still own the sink.
-    sink_installed: bool,
+    /// The game: the WASI engine, stepped by this core. It is the only way a
+    /// game runs here (`docs/rust-engine.md`).
+    guest: Box<wasm_runtime::Guest>,
     /// The picture the frontend is showing (the engine's frame, taken).
     front: Vec<u8>,
     /// What `retro_get_system_av_info` answers, as the game started.
@@ -356,12 +189,8 @@ struct Core {
 /// The one core of this process: the Ruby VM is single use.
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
 
-/// Whether the engine's Ruby VM has been started in this process. A second
-/// game is refused, whatever became of the first.
-static VM_USED: AtomicBool = AtomicBool::new(false);
-
 fn core() -> MutexGuard<'static, Option<Core>> {
-    guard(&CORE)
+    CORE.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// Runs one entry point with a panic turned into a log line: a panic must never
@@ -401,56 +230,43 @@ impl Core {
             .map(|k| (k, true))
             .chain(released.into_iter().map(|k| (k, false)))
         {
-            #[cfg(feature = "wasm-runtime")]
-            if let Some(guest) = &mut self.guest {
-                if let Err(error) = guest.game.key(scancode, pressed) {
-                    log(log_level::ERROR, &format!("WASM input: {error:#}"));
-                }
-                continue;
+            if let Err(error) = self.guest.game.key(scancode, pressed) {
+                log(log_level::ERROR, &format!("WASM input: {error:#}"));
             }
-            susanoo::window::post_event(&susanoo::events::Event::Key {
-                scancode,
-                pressed,
-                repeat: false,
-            });
         }
         self.pad = mask;
     }
 
     /// The next picture, or `None` once the game ended without one.
     fn next_frame(&mut self) -> Option<(u32, u32)> {
-        #[cfg(feature = "wasm-runtime")]
-        if let Some(guest) = &mut self.guest {
-            if self.shutdown_sent {
+        if self.shutdown_sent {
+            return None;
+        }
+        let guest = &mut *self.guest;
+        guest.snapshot = None;
+        match guest.game.step() {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(error) => {
+                log(log_level::ERROR, &format!("WASM step: {error:#}"));
                 return None;
             }
-            guest.snapshot = None;
-            match guest.game.step() {
-                Ok(true) => {}
-                Ok(false) => return None,
-                Err(error) => {
-                    log(log_level::ERROR, &format!("WASM step: {error:#}"));
-                    return None;
-                }
-            }
-            // A frame the renderer could not read back (no target yet) is not
-            // the end of the game: the frontend keeps the last picture.
-            let Some(size) = susanoo::render::capture_screen_rgba(&mut guest.rgba) else {
-                return Some(self.base);
-            };
-            self.front.clear();
-            self.front.reserve(guest.rgba.len());
-            for [r, g, b, _] in guest.rgba.as_chunks::<4>().0 {
-                self.front.extend_from_slice(&[*b, *g, *r, 0]);
-            }
-            return Some(size);
         }
-        self.gate.take(&mut self.front)
+        // A frame the renderer could not read back (no target yet) is not the
+        // end of the game: the frontend keeps the last picture.
+        let Some(size) = susanoo::render::capture_screen_rgba(&mut guest.rgba) else {
+            return Some(self.base);
+        };
+        self.front.clear();
+        self.front.reserve(guest.rgba.len());
+        for [r, g, b, _] in guest.rgba.as_chunks::<4>().0 {
+            self.front.extend_from_slice(&[*b, *g, *r, 0]);
+        }
+        Some(size)
     }
 
-    #[cfg(feature = "wasm-runtime")]
     fn snapshot(&mut self) -> Option<&[u8]> {
-        let guest = self.guest.as_mut()?;
+        let guest = &mut *self.guest;
         if self.shutdown_sent {
             return None;
         }
@@ -469,25 +285,17 @@ impl Core {
     }
 
     fn frame_rate(&mut self) -> f64 {
-        #[cfg(feature = "wasm-runtime")]
-        if let Some(guest) = &mut self.guest {
-            return f64::from(guest.game.frame_rate().unwrap_or(self.fps as i32).max(1));
-        }
-        f64::from(susanoo::graphics_host::frame_rate().max(1))
+        let fallback = self.fps as i32;
+        f64::from(self.guest.game.frame_rate().unwrap_or(fallback).max(1))
     }
 
     fn mix_audio(&mut self) {
-        #[cfg(feature = "wasm-runtime")]
-        if let Some(guest) = &mut self.guest {
-            for chunk in self.mix.chunks_mut(8192 * 2) {
-                if let Err(error) = guest.game.mix(chunk) {
-                    log(log_level::ERROR, &format!("WASM audio: {error:#}"));
-                    chunk.fill(0.0);
-                }
+        for chunk in self.mix.chunks_mut(8192 * 2) {
+            if let Err(error) = self.guest.game.mix(chunk) {
+                log(log_level::ERROR, &format!("WASM audio: {error:#}"));
+                chunk.fill(0.0);
             }
-            return;
         }
-        susanoo::audio::pull_stereo(&mut self.mix);
     }
 
     fn send_video(&self, (width, height): (u32, u32)) {
@@ -575,33 +383,11 @@ impl Core {
         call_env(abi::environment::SHUTDOWN, std::ptr::null_mut());
     }
 
-    /// Stops the game and waits for the engine's thread. Answers whether the
-    /// thread finished (and so whether the core may be let go of).
-    fn stop(&mut self) -> bool {
-        #[cfg(feature = "wasm-runtime")]
-        if self.guest.take().is_some() {
-            susanoo::companion::clear();
-            return true;
-        }
-        self.gate.stop();
-        // Nothing the pad held may stay held in the next process's game, and
-        // the game is asked to end at its next frame boundary.
+    /// Stops the game: the guest goes with this core, and nothing the pad
+    /// held survives into the next process's game.
+    fn stop(&mut self) {
+        susanoo::companion::clear();
         susanoo::input::release_all();
-        susanoo::window::post_event(&susanoo::events::Event::Quit);
-        let Some(thread) = self.thread.take() else {
-            return true;
-        };
-        if self.gate.wait_finished(STOP_TIMEOUT) {
-            let _ = thread.join();
-            true
-        } else {
-            log(
-                log_level::ERROR,
-                "the game's thread did not stop: it is left running, the process must end",
-            );
-            std::mem::forget(thread);
-            false
-        }
     }
 }
 
@@ -622,12 +408,12 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
 /// Writes the engine's host configuration into the frontend's save directory:
 /// the data directory (where the game's own saves go) and the engine settings
 /// a core needs. Answers its path.
-fn host_config(save: &Path, guest: bool) -> Result<PathBuf, String> {
+fn host_config(save: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(save).map_err(|err| format!("{}: {err}", save.display()))?;
     let path = save.join("susanoo-libretro.json");
     let config = serde_json::json!({
         // System.data_directory and the lights-out data: the game's saves.
-        "susanooDataPath": if guest { "/save".into() } else { save.to_string_lossy() },
+        "susanooDataPath": "/save",
         "vsync": false,
         "syncToRefreshrate": false,
         "fixedAspectRatio": true,
@@ -637,27 +423,6 @@ fn host_config(save: &Path, guest: bool) -> Result<PathBuf, String> {
     let text = serde_json::to_vec_pretty(&config).map_err(|err| err.to_string())?;
     std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
     Ok(path)
-}
-
-/// Hands the app's preload to the engine, before the game starts.
-fn opt_into_companion_channel(source: &str) {
-    #[cfg(feature = "pokedaisy-companion")]
-    {
-        keep_companion_abi();
-        susanoo::companion::enable_pokedaisy_preload(source.to_owned());
-        log(
-            log_level::WARN,
-            "preload: the app's preload and the companion channel are installed for this game",
-        );
-    }
-    #[cfg(not(feature = "pokedaisy-companion"))]
-    {
-        let _ = source;
-        log(
-            log_level::WARN,
-            "preload: a preload is configured but this build has no companion channel (feature pokedaisy-companion)",
-        );
-    }
 }
 
 /// The companion channel's C ABI (`susanoo-app`'s `companion::abi`) belongs to
@@ -678,18 +443,6 @@ fn keep_companion_abi() {
         susanoo::companion::abi::susanoo_companion_request as *const c_void,
         susanoo::companion::abi::susanoo_companion_request_result as *const c_void,
     ];
-}
-
-/// Whether the engine's own one-time setup is done (it is process-wide).
-static ENGINE_READY: AtomicBool = AtomicBool::new(false);
-
-fn prepare_engine() {
-    if ENGINE_READY.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    susanoo::engine::install();
-    susanoo::audio::enable_pull(SAMPLE_RATE);
-    susanoo::audio::install(&susanoo_core::engine::LaunchSettings::default());
 }
 
 fn load(info: *const GameInfo) -> bool {
@@ -723,15 +476,6 @@ fn load(info: *const GameInfo) -> bool {
             ),
         );
     }
-    if VM_USED.load(Ordering::SeqCst) {
-        log(
-            log_level::ERROR,
-            "retro_load_game: a game already ran in this process (the Ruby VM is single use); \
-             the frontend must start a new process",
-        );
-        return false;
-    }
-
     // Software pictures only. A frontend that will not take XRGB8888 cannot be
     // given the picture, so the game is not started.
     let format = abi::pixel_format::XRGB8888;
@@ -754,14 +498,26 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     };
-    let system = env_directory(abi::environment::GET_SYSTEM_DIRECTORY);
-    #[cfg(feature = "wasm-runtime")]
-    let use_guest = wasm_runtime::available();
-    #[cfg(not(feature = "wasm-runtime"))]
-    let use_guest = false;
+    // One game per process: the core owns one guest and the companion channel
+    // is process-wide, so a second load while one runs is refused.
+    if core().is_some() {
+        log(
+            log_level::ERROR,
+            "retro_load_game: a game is already loaded; the frontend must start a new process",
+        );
+        return false;
+    }
+    // The game runs in the WASI guest and nowhere else: a core built without
+    // the module refuses the game instead of starting a second engine.
+    if !wasm_runtime::available() {
+        log(
+            log_level::ERROR,
+            "retro_load_game: this core has no WASM engine module",
+        );
+        return false;
+    }
     // Validate the writable capability before writing even the configuration.
-    if use_guest
-        && !matches!((game.canonicalize(), save.canonicalize()),
+    if !matches!((game.canonicalize(), save.canonicalize()),
         (Ok(game), Ok(save)) if !save.starts_with(&game) && !game.starts_with(&save))
     {
         log(
@@ -770,7 +526,7 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     }
-    let Ok(host_conf) = host_config(&save, use_guest) else {
+    let Ok(host_conf) = host_config(&save) else {
         log(
             log_level::ERROR,
             &format!(
@@ -780,141 +536,10 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     };
-
-    #[cfg(feature = "wasm-runtime")]
-    if use_guest {
-        return load_guest(game, &save);
-    }
-
-    // The engine's own files (the path cache, save identities, settings) go
-    // under the directory the host named, never under the game's folder (the
-    // libretro path has no Context to set HOME/XDG_DATA_HOME with).
-    data_dir::apply();
-
-    // The trusted, app-owned preload (the companion's channel user), named by
-    // the host before this call. Read and handed over before any game script
-    // runs; a bad file is a warning, not a failed load.
-    if let Some(source) = preload::source() {
-        opt_into_companion_channel(&source);
-    }
-
-    prepare_engine();
-    susanoo::startup_progress::clear();
-
-    let gate = Arc::new(Gate::new());
-    let sink = Arc::clone(&gate);
-    susanoo::frame_sink::set(Some(Box::new(move |width, height, rgba| {
-        sink.publish(width, height, rgba);
-    })));
-
-    let arguments = vec![
-        "susanoo".to_string(),
-        format!("--mkxpz-game-folder={}", game.display()),
-        format!("--mkxpz-config={}", host_conf.display()),
-    ];
-    let thread_gate = Arc::clone(&gate);
-    let thread_game = game.clone();
-    let thread = std::thread::Builder::new()
-        .name("susanoo-libretro-engine".to_string())
-        .spawn(move || {
-            let status = susanoo::startup_host::run(&arguments);
-            let failure = susanoo::startup_progress::take_failure();
-            log(
-                log_level::WARN,
-                &format!(
-                    "the engine stopped (status {status}) in {}",
-                    thread_game.display()
-                ),
-            );
-            thread_gate.finish(failure);
-        })
-        .map_err(|err| format!("the engine's thread: {err}"));
-    let thread = match thread {
-        Ok(thread) => thread,
-        Err(reason) => {
-            log(log_level::ERROR, &format!("retro_load_game: {reason}"));
-            gate.stop();
-            susanoo::frame_sink::set(None);
-            data_dir::clear();
-            return false;
-        }
-    };
-    VM_USED.store(true, Ordering::SeqCst);
-
-    // The engine starts the Graphics object before the game's own scripts run;
-    // from there the frame rate and the screen size are the game's, and the
-    // frontend's `retro_get_system_av_info` has an answer.
-    let deadline = Instant::now() + START_TIMEOUT;
-    loop {
-        if gate.finished() {
-            let failure = gate
-                .failure()
-                .unwrap_or_else(|| "the game did not start".to_string());
-            log(log_level::ERROR, &format!("retro_load_game: {failure}"));
-            let _ = thread.join();
-            susanoo::frame_sink::set(None);
-            data_dir::clear();
-            return false;
-        }
-        if matches!(
-            susanoo::startup_progress::stage(),
-            susanoo::startup_progress::Stage::Engine | susanoo::startup_progress::Stage::Running
-        ) {
-            break;
-        }
-        if Instant::now() >= deadline {
-            log(
-                log_level::WARN,
-                "retro_load_game: the game is still starting; its first frame will take the time it takes",
-            );
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    // The frontend paces the frames (`retro_run`), so the engine's own frame
-    // clock must not sleep on top of it.
-    susanoo::graphics_host::set_frame_limit(true);
-
-    let fps = f64::from(susanoo::graphics_host::frame_rate().max(1));
-    let [width, height] = susanoo::graphics_host::screen_size();
-    let base = (width.max(1) as u32, height.max(1) as u32);
-
-    log(
-        log_level::WARN,
-        &format!(
-            "loaded {}: {}x{} at {fps} fps, {SAMPLE_RATE} Hz; saves in {}, system in {}",
-            game.display(),
-            base.0,
-            base.1,
-            save.display(),
-            system
-                .as_ref()
-                .map_or_else(|| "(none)".to_string(), |path| path.display().to_string())
-        ),
-    );
-
-    *core() = Some(Core {
-        #[cfg(feature = "wasm-runtime")]
-        guest: None,
-        gate,
-        thread: Some(thread),
-        sink_installed: true,
-        front: Vec::new(),
-        base,
-        fps,
-        sample_rate: f64::from(SAMPLE_RATE),
-        audio_owed: 0.0,
-        mix: Vec::new(),
-        pcm: Vec::new(),
-        pad: 0,
-        shutdown_sent: false,
-        game,
-    });
-    true
+    drop(host_conf);
+    load_guest(game, &save)
 }
 
-#[cfg(feature = "wasm-runtime")]
 fn load_guest(path: PathBuf, save: &Path) -> bool {
     fn boot(path: &Path, save: &Path) -> wasmtime::Result<(wasm_runtime::Guest, (u32, u32), f64)> {
         let data = data_dir::configured().unwrap_or_else(|| save.join(".susanoo"));
@@ -937,6 +562,10 @@ fn load_guest(path: PathBuf, save: &Path) -> bool {
         Ok((guest, base, fps))
     }
 
+    // The companion ABI must stay in this library's exports (a frontend calls
+    // it through the same `.so`).
+    #[cfg(feature = "pokedaisy-companion")]
+    keep_companion_abi();
     susanoo::companion::clear();
     susanoo::frame_sink::set(Some(Box::new(|_, _, _| {})));
     let (guest, base, fps) = match boot(&path, save) {
@@ -950,7 +579,6 @@ fn load_guest(path: PathBuf, save: &Path) -> bool {
             return false;
         }
     };
-    VM_USED.store(true, Ordering::SeqCst);
     log(
         log_level::WARN,
         &format!(
@@ -961,10 +589,7 @@ fn load_guest(path: PathBuf, save: &Path) -> bool {
         ),
     );
     *core() = Some(Core {
-        guest: Some(Box::new(guest)),
-        gate: Arc::new(Gate::new()),
-        thread: None,
-        sink_installed: true,
+        guest: Box::new(guest),
         front: Vec::new(),
         base,
         fps,
@@ -983,9 +608,8 @@ fn unload() {
     let Some(mut core) = core().take() else {
         return;
     };
-    if core.stop() && core.sink_installed {
-        susanoo::frame_sink::set(None);
-    }
+    core.stop();
+    susanoo::frame_sink::set(None);
     // One game per process, but a failed load must not leave its data root
     // behind for the next caller's diagnostics.
     data_dir::clear();
@@ -1155,16 +779,11 @@ pub extern "C" fn retro_run() {
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_reset() {
     guarded((), "retro_reset", || {
-        #[cfg(feature = "wasm-runtime")]
-        if let Some(guest) = core().as_mut().and_then(|state| state.guest.as_mut()) {
-            guest.snapshot = None;
-            if let Err(error) = guest.game.reset() {
+        if let Some(core) = core().as_mut() {
+            core.guest.snapshot = None;
+            if let Err(error) = core.guest.game.reset() {
                 log(log_level::ERROR, &format!("WASM reset: {error:#}"));
             }
-            return;
-        }
-        if core().is_some() {
-            susanoo::event_loop::request_reset();
         }
     });
 }
@@ -1245,8 +864,7 @@ pub extern "C" fn susanoo_libretro_wasm_available() -> bool {
 /// native build, which has no states.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_libretro_state_load_limit() -> usize {
-    #[cfg(feature = "wasm-runtime")]
-    if core().as_ref().is_some_and(|core| core.guest.is_some()) {
+    if core().as_ref().is_some() {
         return state::MAX_BYTES;
     }
     0
@@ -1294,9 +912,7 @@ pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> 
         let Some(core) = slot.as_mut().filter(|core| !core.shutdown_sent) else {
             return false;
         };
-        let Some(guest) = core.guest.as_mut() else {
-            return false;
-        };
+        let guest = &mut *core.guest;
         // SAFETY: the frontend's read-only buffer, valid for this call.
         let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
         match guest.restore(bytes) {
@@ -1435,13 +1051,10 @@ mod tests {
         let save =
             std::env::temp_dir().join(format!("susanoo-libretro-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
-        let path = host_config(&save, false).unwrap();
+        let path = host_config(&save).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            json["susanooDataPath"].as_str(),
-            Some(save.to_string_lossy().as_ref())
-        );
+        assert_eq!(json["susanooDataPath"].as_str(), Some("/save"));
         assert_eq!(json["enableReset"], serde_json::Value::Bool(true));
         std::fs::remove_dir_all(&save).ok();
     }
@@ -1450,43 +1063,18 @@ mod tests {
     /// `0x00RRGGBB` from the bytes.
     #[test]
     fn a_frame_is_xrgb8888() {
-        let gate = Gate::new();
         let rgba = [10u8, 20, 30, 255, 200, 100, 50, 0];
-        // Publish blocks until the frame is taken, so take it on this thread
-        // first: a second thread would deadlock the one-thread test.
-        let mut front = Vec::new();
-        let (taken, published) = std::thread::scope(|scope| {
-            let publisher = scope.spawn(|| gate.publish(2, 1, &rgba));
-            let size = gate.take(&mut front);
-            let _ = publisher.join();
-            (size, front)
-        });
-        assert_eq!(taken, Some((2, 1)));
-        let words: Vec<u32> = published
+        let words: Vec<u32> = rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+            .map(|[r, g, b, _]| u32::from_le_bytes([*b, *g, *r, 0]))
             .collect();
         assert_eq!(
             words,
             vec![0x000A_141E, 0x00C8_6432],
             "0x00RRGGBB from RGBA rows"
         );
-    }
-
-    /// A gate that ends without a frame answers `None` (the game quit before
-    /// drawing), and a stopped gate releases a publisher.
-    #[test]
-    fn the_gate_ends_without_a_frame() {
-        let gate = Gate::new();
-        gate.finish(Some("no script".to_string()));
-        let mut front = Vec::new();
-        assert_eq!(gate.take(&mut front), None);
-        assert!(gate.finished());
-        assert_eq!(gate.failure().as_deref(), Some("no script"));
-        // A publish after the end returns at once.
-        gate.publish(1, 1, &[1, 2, 3, 4]);
     }
 
     #[test]

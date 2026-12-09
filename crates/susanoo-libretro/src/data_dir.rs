@@ -66,49 +66,9 @@ pub fn configured() -> Option<PathBuf> {
         .filter(|dir| !dir.as_os_str().is_empty())
 }
 
-/// Hands the chosen directory to the engine, before it starts. Answers the
-/// directory in force (the engine's own when the host named none or the
-/// directory cannot be made), with the reason logged.
-pub fn apply() -> Option<PathBuf> {
-    let dir = configured()?;
-    if !dir.is_absolute() {
-        crate::log(
-            crate::abi::log_level::WARN,
-            &format!(
-                "data: {} is not an absolute path; the engine keeps its environment's data root",
-                dir.display()
-            ),
-        );
-        return None;
-    }
-    if let Err(err) = std::fs::create_dir_all(&dir) {
-        crate::log(
-            crate::abi::log_level::WARN,
-            &format!(
-                "data: cannot use {} ({err}); the engine keeps its environment's data root",
-                dir.display()
-            ),
-        );
-        return None;
-    }
-    susanoo_core::settings::set_data_dir_override(Some(dir.clone()));
-    crate::log(
-        crate::abi::log_level::WARN,
-        &format!("data: the engine's files go under {}", dir.display()),
-    );
-    Some(dir)
-}
-
 /// Back to the environment's root (the core is being let go of).
 pub fn clear() {
-    susanoo_core::settings::set_data_dir_override(None);
     *slot() = None;
-}
-
-/// Whether a directory is the engine's data root right now, for the tests.
-#[cfg(test)]
-pub fn in_force(expected: &std::path::Path) -> bool {
-    susanoo_core::settings::data_dir() == expected
 }
 
 #[cfg(test)]
@@ -122,72 +82,50 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        std::fs::canonicalize(&dir).unwrap()
     }
 
-    /// The directory the host names is the engine's data root, and clearing it
-    /// gives the environment's answer back. One test: the slot is process-wide.
+    /// A relative directory is refused with a warning: the working directory
+    /// must never decide where the engine writes.
     #[test]
-    fn a_hosts_directory_is_the_engines_data_root_until_it_is_cleared() {
-        let dir = temp("root");
-        let engine = dir.join("engine");
-        // SAFETY: this test controls the process's environment (no other test
-        // of this binary changes it).
-        unsafe { std::env::remove_var(ENV) };
-
-        clear();
-        assert!(
-            apply().is_none(),
-            "no directory named: the environment's root"
-        );
-        assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
-
-        set(Some(engine.clone()));
-        assert_eq!(apply(), Some(engine.clone()));
-        assert!(in_force(&engine));
-        assert_eq!(
-            susanoo_core::pathcache::default_cache_dir(),
-            engine.join("cache").join("paths"),
-            "the path cache is under the host's directory"
-        );
-        assert_eq!(
-            susanoo_core::settings::default_path(),
-            engine.join("settings.json")
-        );
-
-        clear();
-        assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A relative path is refused: the working directory is the game's folder
-    /// on the libretro path, and it must never decide where the engine writes.
-    #[test]
-    fn a_relative_path_is_refused_and_the_environment_stays() {
-        let dir = temp("relative");
-        // SAFETY: as above.
-        unsafe { std::env::remove_var(ENV) };
+    fn a_relative_path_is_refused() {
         clear();
         set(Some(PathBuf::from("susanoo-data")));
-        assert!(apply().is_none());
-        assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
+        assert_eq!(configured(), None);
+    }
 
-        // The environment variable is the other way in, and gets the same
-        // absolute-path rule.
+    /// The host's directory outlives its call and clearing it restores the
+    /// environment's answer.
+    #[test]
+    fn a_hosts_directory_is_in_force_until_it_is_cleared() {
+        let dir = temp("root").join("engine");
+        clear();
+        set(Some(dir.clone()));
+        assert_eq!(configured(), Some(dir));
+        clear();
+        // SAFETY: this test owns the variable (no other test sets it).
+        unsafe { std::env::remove_var(ENV) };
+        assert_eq!(configured(), None);
+    }
+
+    /// The environment is the other way in, and gets the same absolute-path
+    /// rule; the C entry point wins when both are set.
+    #[test]
+    fn the_environment_is_used_when_the_host_names_nothing() {
+        let dir = temp("env");
         // SAFETY: as above.
         unsafe { std::env::set_var(ENV, "relative-data") };
+        clear();
         assert_eq!(configured(), Some(PathBuf::from("relative-data")));
-        assert!(apply().is_none());
         // SAFETY: as above.
         unsafe { std::env::set_var(ENV, dir.join("from-env")) };
-        assert_eq!(apply(), Some(dir.join("from-env")));
-        assert!(in_force(&dir.join("from-env")));
-        // The C setter wins over the environment.
+        assert_eq!(configured(), Some(dir.join("from-env")));
         set(Some(dir.join("from-host")));
-        assert_eq!(apply(), Some(dir.join("from-host")));
+        assert_eq!(configured(), Some(dir.join("from-host")));
         clear();
         // SAFETY: as above.
         unsafe { std::env::remove_var(ENV) };
-        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(configured(), None);
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 }
