@@ -54,14 +54,17 @@
 //!
 //! # Not supported, by design
 //!
-//! Save states (`retro_serialize_size` is 0 and the serializer is never
-//! called), cheats (a no-op), memory maps (none) and hardware rendering. The
-//! engine's own saves are the game's normal saves, not states.
+//! Save states are the WASM build's only (`retro_serialize_size` is 0 in the
+//! native one), cheats are a no-op, memory maps are absent and there is no
+//! hardware rendering. The engine's own saves are the game's normal saves, not
+//! states.
 
 pub mod abi;
 mod data_dir;
 mod input;
 mod preload;
+#[cfg(feature = "wasm-runtime")]
+mod state;
 #[cfg(feature = "wasm-runtime")]
 mod wasm_runtime;
 
@@ -421,6 +424,7 @@ impl Core {
             if self.shutdown_sent {
                 return None;
             }
+            guest.snapshot = None;
             match guest.game.step() {
                 Ok(true) => {}
                 Ok(false) => return None,
@@ -429,7 +433,11 @@ impl Core {
                     return None;
                 }
             }
-            let size = susanoo::render::capture_screen_rgba(&mut guest.rgba)?;
+            // A frame the renderer could not read back (no target yet) is not
+            // the end of the game: the frontend keeps the last picture.
+            let Some(size) = susanoo::render::capture_screen_rgba(&mut guest.rgba) else {
+                return Some(self.base);
+            };
             self.front.clear();
             self.front.reserve(guest.rgba.len());
             for [r, g, b, _] in guest.rgba.as_chunks::<4>().0 {
@@ -438,6 +446,26 @@ impl Core {
             return Some(size);
         }
         self.gate.take(&mut self.front)
+    }
+
+    #[cfg(feature = "wasm-runtime")]
+    fn snapshot(&mut self) -> Option<&[u8]> {
+        let guest = self.guest.as_mut()?;
+        if self.shutdown_sent {
+            return None;
+        }
+        if guest.snapshot.is_none() {
+            let identity = guest.identity;
+            guest.snapshot =
+                match state::save(&mut guest.game, &identity, self.audio_owed, self.pad) {
+                    Ok(snapshot) => Some(snapshot),
+                    Err(error) => {
+                        log(log_level::WARN, &format!("WASM save state: {error:#}"));
+                        None
+                    }
+                };
+        }
+        guest.snapshot.as_deref()
     }
 
     fn frame_rate(&mut self) -> f64 {
@@ -1129,6 +1157,7 @@ pub extern "C" fn retro_reset() {
     guarded((), "retro_reset", || {
         #[cfg(feature = "wasm-runtime")]
         if let Some(guest) = core().as_mut().and_then(|state| state.guest.as_mut()) {
+            guest.snapshot = None;
             if let Err(error) = guest.game.reset() {
                 log(log_level::ERROR, &format!("WASM reset: {error:#}"));
             }
@@ -1185,29 +1214,111 @@ pub extern "C" fn retro_get_region() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_set_controller_port_device(_port: u32, _device: u32) {}
 
-/// `retro_serialize_size`: save states are not supported (0). The engine's
-/// saves are the game's own normal saves, in the frontend's save directory.
+/// Exact size of an available WASM snapshot, zero in the native build or
+/// when the guest is not at a saveable frame boundary. Cached until the guest
+/// steps again.
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_serialize_size() -> usize {
+    #[cfg(feature = "wasm-runtime")]
+    return guarded(0, "retro_serialize_size", || {
+        core()
+            .as_mut()
+            .and_then(Core::snapshot)
+            .map_or(0, <[u8]>::len)
+    });
+    #[cfg(not(feature = "wasm-runtime"))]
     0
 }
 
-/// `retro_serialize`: no states, so nothing is written.
-///
-/// # Safety
-/// `_data` and `_size` are the frontend's buffer; neither is read or written.
+/// Optional extension, not libretro: whether this core has a WASM runtime
+/// (the save-state tests ask before they run, instead of failing obscurely).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn retro_serialize(_data: *mut c_void, _size: usize) -> bool {
+pub extern "C" fn susanoo_libretro_wasm_available() -> bool {
+    #[cfg(feature = "wasm-runtime")]
+    return wasm_runtime::available();
+    #[cfg(not(feature = "wasm-runtime"))]
     false
 }
 
-/// `retro_unserialize`: no states, so nothing is loaded.
+/// Optional extension, not libretro: the largest blob `retro_unserialize`
+/// accepts, independent of the current frame's compressed size. Zero in the
+/// native build, which has no states.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_libretro_state_load_limit() -> usize {
+    #[cfg(feature = "wasm-runtime")]
+    if core().as_ref().is_some_and(|core| core.guest.is_some()) {
+        return state::MAX_BYTES;
+    }
+    0
+}
+
+/// Writes the exact frame snapshot.
 ///
 /// # Safety
-/// `_data` and `_size` are the frontend's buffer; neither is read.
+/// `data` is null, or a writable frontend buffer of `size` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn retro_unserialize(_data: *const c_void, _size: usize) -> bool {
-    false
+pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
+    #[cfg(feature = "wasm-runtime")]
+    return guarded(false, "retro_serialize", || {
+        let mut slot = core();
+        let Some(snapshot) = slot.as_mut().and_then(Core::snapshot) else {
+            return false;
+        };
+        if data.is_null() || size != snapshot.len() {
+            return false;
+        }
+        // SAFETY: the frontend's live buffer, disjoint from our own storage.
+        unsafe { std::ptr::copy_nonoverlapping(snapshot.as_ptr(), data.cast::<u8>(), size) };
+        true
+    });
+    #[cfg(not(feature = "wasm-runtime"))]
+    {
+        let _ = (data, size);
+        false
+    }
+}
+
+/// Restores a state into a fresh guest, without running the game's scripts
+/// from the beginning. A refused state leaves the running game untouched.
+///
+/// # Safety
+/// `data` is null, or a readable frontend buffer of `size` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
+    #[cfg(feature = "wasm-runtime")]
+    return guarded(false, "retro_unserialize", || {
+        if data.is_null() || size == 0 || size > state::MAX_BYTES {
+            return false;
+        }
+        let mut slot = core();
+        let Some(core) = slot.as_mut().filter(|core| !core.shutdown_sent) else {
+            return false;
+        };
+        let Some(guest) = core.guest.as_mut() else {
+            return false;
+        };
+        // SAFETY: the frontend's read-only buffer, valid for this call.
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
+        match guest.restore(bytes) {
+            Ok((owed, pad)) => {
+                core.audio_owed = owed;
+                core.pad = pad;
+                // A restored game's observation is a new incarnation: no pick
+                // or request may answer the run that saved it.
+                susanoo::companion::clear();
+                true
+            }
+            Err(error) => {
+                log(log_level::WARN, &format!("WASM load state: {error:#}"));
+                false
+            }
+        }
+    });
+    #[cfg(not(feature = "wasm-runtime"))]
+    {
+        let _ = (data, size);
+        false
+    }
 }
 
 /// `retro_cheat_set`: no cheats. A later companion may use this as the game's

@@ -23,7 +23,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["pokedaisy-companion"]
 pokedaisy-companion = []
 # Experimental until Android and the full compatibility suite pass.
-wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:tar", "dep:tempfile", "dep:wasmtime"]
+wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:sha2", "dep:tar", "dep:tempfile", "dep:walkdir", "dep:wasmtime"]
 
 [dependencies]
 susanoo-app.workspace = true
@@ -32,7 +32,9 @@ susanoo-input = { path = "../susanoo-input" }
 # The engine's host configuration the core writes into the save directory.
 serde_json.workspace = true
 flate2 = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
+walkdir = { version = "2", optional = true }
 tempfile = { version = "3", optional = true }
 wasmtime = { version = "=36.0.24", default-features = false, features = ["runtime", "std"], optional = true }
 

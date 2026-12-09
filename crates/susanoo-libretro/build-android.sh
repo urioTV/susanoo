@@ -82,6 +82,8 @@ VRETRO="$VRETRO retro_unserialize"
 # directory the engine keeps its own files in.
 VRETRO="$VRETRO susanoo_libretro_api_version susanoo_libretro_set_preload"
 VRETRO="$VRETRO susanoo_libretro_set_data_dir"
+# The WASM build's optional save-state helpers (0/absent in a native build).
+VRETRO="$VRETRO susanoo_libretro_wasm_available susanoo_libretro_state_load_limit"
 # The companion channel's C ABI (crates/susanoo-app/include/susanoo_companion.h),
 # exported from this library because it is the one the app loads.
 VRETRO="$VRETRO susanoo_companion_protocol susanoo_companion_read susanoo_companion_submit"

@@ -26,8 +26,36 @@ callbacks and the companion mailbox remain native.
 
 The game is mounted read-only and the frontend's existing save directory is
 mounted at `/save`. The Android build still links native CRuby during the
-transition. Save-state exports still refuse snapshots; regular saves use the
-same frontend directory in both builds. The default build remains native.
+transition; the WASM guest has its own Ruby 3.4 module. Regular saves use the
+same frontend directory in both builds.
+
+### Save states
+
+`retro_serialize_size` answers the exact size of the frame waiting to be saved
+(0 when there is none) and both serializer calls carry an envelope of:
+
+```
+"SUSRET01" | audio owed (f64) | pad mask (u32) | SHA-256 of the rest (32 B)
+           | zlib( "SUSWAS01" | identity (32 B) | clock (u64)
+                    | memory length (u32) | next bitmap id | texture count
+                    | CPU-bitmap count | screen | textures | CPU bitmaps
+                    | linear memory )
+```
+
+- Only a suspended frame with an idle Asyncify state, the root stack pointer and
+  no non-preopened WASI descriptor is saveable: a game holding a file open at its
+  frame boundary reports size 0 rather than a state it could not restore.
+- The identity is the build's AOT module, the bundled Ruby standard library, the
+  engine configuration, the trusted preload's path and a digest of every file in
+  the game's folder. A game folder with links or devices has no identity, so it
+  has no states either.
+- Loading boots a fresh guest from the same mounts and writes the memory, the
+  bitmaps and the picture into it. A refused state (another build, a tampered
+  blob, a game folder that changed) leaves the running game untouched.
+- The monotonic clock keeps its epoch, so the restored game's timers continue.
+- Not restored: the companion channel's snapshot and pending pick (cleared on
+  load), audio positions beyond the owed frame count, and any descriptor a game
+  held open (refused at save instead).
 
 ## Build
 
@@ -80,11 +108,11 @@ The core asks the frontend for:
 | `SET_GEOMETRY` | when the game changes its screen size (`Graphics.resize_screen`) |
 | `SHUTDOWN` | once, when the game ends |
 
-Hardware rendering (`SET_HW_RENDER`) is never requested, save states are size
-zero (`retro_serialize_size`), `retro_serialize`/`retro_unserialize` answer
-false, `retro_get_memory_data`/`retro_get_memory_size` answer null/0, and
-`retro_cheat_set`/`retro_cheat_reset` do nothing. `retro_reset` resets the game
-(F12's own path).
+Hardware rendering (`SET_HW_RENDER`) is never requested, `retro_get_memory_data`
+and `retro_get_memory_size` answer null/0, and `retro_cheat_set`/
+`retro_cheat_reset` do nothing. `retro_reset` resets the game (F12's own path).
+Save states exist in the [WASM build](#experimental-wasm-build) only: in the
+native one `retro_serialize_size` is 0 and both serializer calls answer false.
 
 ## One frame per `retro_run`
 
@@ -138,8 +166,10 @@ The frontend's save directory owns everything the game writes:
   file system mount is what makes the assets load. Games that use
   `System.data_directory` (all the Essentials-based ones) are covered.
 
-Save states are not implemented: PokeDaisy's host checks `retro_serialize_size`
-and never takes one. The engine's own saves are the game's saves.
+Save states are the WASM build's (`WASM_RUNTIME` in *Experimental WASM
+build* below); the native build reports `retro_serialize_size` 0 and PokeDaisy's
+host then never takes one. Either way the engine's own saves are the game's
+saves.
 
 ## The engine's own data directory
 
@@ -290,7 +320,11 @@ duplicate exports.
 - **MIDI is silent without a SoundFont.** The Android app ships a General MIDI
   bank in its assets; the core has no asset channel, so `Audio` MIDI playback
   is silent unless the environment provides `SUSANOO_SOUNDFONT`.
-- **No save states, cheats, memory maps, rewind, or hardware rendering.**
+- **No cheats, memory maps, rewind, or hardware rendering.** Save states exist
+  only in the WASM build: the guest's linear memory, the native bitmaps and the
+  composed frame, refused while a non-preopened file is open and bound to a
+  fingerprint of the build, the Ruby standard library, the engine configuration
+  and every game file.
 - **`av_info`'s `fps` is the start-up frame rate**; a game that changes it later
   is paced at the old rate by the frontend.
 - **A stuck script can end the process** (the engine's own quit rule, above).
