@@ -38,5 +38,14 @@ packs through the full engine without opening a desktop window.
 against a 5+3+5 run in three processes. It checks the final Vulkan image,
 every mixed audio sample and rejection of an open file descriptor.
 
+`check-longrun.sh` runs 4200 frames with a per-frame host preload hook, and
+`check-pokedaisy.sh <cwasm> <ruby-usr> <pokedaisy_companion.rb>` plays the
+PokeDaisy fixture (field, menu, battle, companion, ordinary save) with the real
+preload. A host preload must hook frames through
+`Graphics.__susanoo_after_update { ... }`, not by aliasing `Graphics.update`:
+on CRuby/WASI, suspending the game's fiber at the frame boundary under a Ruby
+wrapper method leaks about 80 bytes of machine stack per frame, and the game
+ends with `SystemStackError` after roughly 3800 frames.
+
 This path is not yet a replacement for the shipped native runtime. JNI,
 platform parity and the public libretro save-state ABI are still in development.

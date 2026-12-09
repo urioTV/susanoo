@@ -21,7 +21,9 @@ cjk-fallback-font = []
 # Native runtime for the WASI engine. The compiler is a development tool;
 # Android builds will load only the AOT artifact bundled with the application.
 wasm-host = ["dep:wasmtime", "dep:wasmtime-wasi"]
-wasm-compiler = ["wasm-host", "wasmtime/cranelift"]
+# `all-arch` lets the AOT step precompile the module for another ABI than the
+# build machine's (x86_64 host, arm64-v8a artifact).
+wasm-compiler = ["wasm-host", "wasmtime/cranelift", "wasmtime/all-arch"]
 
 [[example]]
 name = "run_guest"

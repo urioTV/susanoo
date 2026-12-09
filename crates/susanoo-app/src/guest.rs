@@ -90,6 +90,20 @@ fn record_failure(message: String) {
     STATUS.with(|status| *status.borrow_mut() = message);
 }
 
+fn record_ruby_failure(context: &str, error: magnus::Error) {
+    let mut message = format!("{context}: {error}");
+    if let Some(exception) = error.value()
+        && let Ok(backtrace) = exception.funcall::<_, _, Option<Vec<String>>>("backtrace", ())
+        && let Some(backtrace) = backtrace
+    {
+        for line in backtrace.iter().take(40) {
+            message.push_str("\n  ");
+            message.push_str(line);
+        }
+    }
+    record_failure(message);
+}
+
 fn guest_module(ruby: &Ruby) -> Result<RModule, magnus::Error> {
     ruby.class_object()
         .const_get::<_, RModule>("Susanoo")?
@@ -166,7 +180,7 @@ unsafe extern "C" fn step_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
         Ok(true) => 1,
         Ok(false) => 0,
         Err(error) => {
-            record_failure(format!("the step: {error}"));
+            record_ruby_failure("the step", error);
             0
         }
     }
@@ -184,7 +198,7 @@ pub(crate) fn frame_boundary() {
     let result = guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, Value>("frame", ()));
     FRAME_BOUNDARY.set(false);
     if let Err(error) = result {
-        record_failure(format!("the frame boundary: {error}"));
+        record_ruby_failure("the frame boundary", error);
     }
 }
 

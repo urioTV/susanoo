@@ -225,8 +225,22 @@ fn average_frame_rate(ruby: &Ruby, _module: Value, _argv: &[Value]) -> Result<f6
     )
 }
 
-fn update(ruby: &Ruby, _module: Value, _argv: &[Value]) -> Result<Value, Error> {
+fn update(ruby: &Ruby, module: Value, _argv: &[Value]) -> Result<Value, Error> {
     engine_nothing(ruby, op::UPDATE, 0.0, 0.0, 0.0)?;
+    let callback = crate::scene::ivar_get(module, "__susanoo_after_update")?;
+    if !callback.is_nil() {
+        callback.funcall::<_, _, Value>("call", ())?;
+    }
+    Ok(ruby.qnil().as_value())
+}
+
+/// The trusted host preload's post-update hook. Keeping the hook here avoids
+/// wrapping `Graphics.update` in a Ruby method: on CRuby/WASI, suspending a
+/// fiber through such a wrapper leaks machine-stack space on every frame.
+fn after_update(ruby: &Ruby, module: Value, argv: &[Value]) -> Result<Value, Error> {
+    scan_args(ruby, argv.len(), 0, 0)?;
+    let callback = ruby.block_proc()?;
+    crate::scene::ivar_set(module, "__susanoo_after_update", callback.as_value())?;
     Ok(ruby.qnil().as_value())
 }
 
@@ -487,6 +501,7 @@ pub fn define(ruby: &Ruby) -> Result<(), Error> {
 
     graphics.define_module_function("delta", method!(delta, -1))?;
     graphics.define_module_function("update", method!(update, -1))?;
+    graphics.define_module_function("__susanoo_after_update", method!(after_update, -1))?;
     graphics.define_module_function("freeze", method!(freeze_frame, -1))?;
     graphics.define_module_function("transition", method!(transition, -1))?;
     graphics.define_module_function("frame_reset", method!(frame_reset, -1))?;

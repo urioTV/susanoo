@@ -32,7 +32,11 @@ fn main() -> Result<()> {
                 ruby_usr: Some(Path::new(ruby_usr)),
             };
             let smoke = std::env::var_os("SUSANOO_GUEST_SMOKE").is_some();
-            let preload = smoke.then_some("WASM_SMOKE = true");
+            let pokedaisy = std::env::var_os("SUSANOO_GUEST_TIMELINE").as_deref()
+                == Some(std::ffi::OsStr::new("pokedaisy"));
+            let preload = std::env::var_os("SUSANOO_GUEST_PRELOAD")
+                .and_then(|path| std::fs::read_to_string(path).ok());
+            let preload = preload.as_deref().or(smoke.then_some("WASM_SMOKE = true"));
             let mut game = Game::boot(&module, mounts, &[], preload)?;
             // Fixed identity for the same-build smoke fixture only; the
             // production frontend must bind to actual content fingerprints.
@@ -50,6 +54,20 @@ fn main() -> Result<()> {
             let mut request = None;
             let mut audible = false;
             for step in 0..frames.parse::<usize>()? {
+                if pokedaisy {
+                    use susanoo_input::scancode::{A, DOWN, ESCAPE, LSHIFT, RETURN, RIGHT};
+                    let keys = [
+                        (RIGHT, (330..360).contains(&step)),
+                        (A, step == 400),
+                        (ESCAPE, step == 460),
+                        (RETURN, matches!(step, 500 | 520 | 550)),
+                        (DOWN, step == 540),
+                        (LSHIFT, step == 700),
+                    ];
+                    for (key, held) in keys {
+                        game.key(i32::from(key), held)?;
+                    }
+                }
                 if smoke && step == 1 {
                     let mut channel = susanoo::companion::channel::shared();
                     if channel.latest().is_none() {
@@ -75,6 +93,9 @@ fn main() -> Result<()> {
                     }
                 }
                 count += 1;
+            }
+            if pokedaisy && susanoo::companion::channel::shared().latest().is_none() {
+                return Err(wasmtime::Error::msg("PokeDaisy companion did not publish"));
             }
             let (width, height) = susanoo::render::capture_screen_rgba(&mut pixels)
                 .ok_or_else(|| wasmtime::Error::msg("game drew no picture"))?;
