@@ -23,6 +23,10 @@ flate2 = "1"
 # dlopen/dlsym/dlclose for Win32API (miniffi.rs).
 libc = "0.2"
 
+# The WASI module links CRuby once, at its own link (crates/susanoo-guest).
+[target.'cfg(target_os = "wasi")'.dependencies]
+rb-sys = { version = "0.9.124", features = ["no-link-ruby"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # Embed Ruby in libsusanoo.so; the Linux harness keeps using host Ruby.
 rb-sys = { version = "0.9.124", features = ["ruby-static"] }

@@ -204,7 +204,7 @@ const CPU_SOURCE: TextureId = TextureId((u32::MAX >> 1) - 24);
 /// counts up from 1) and below the scratch range.
 const FIRST_BITMAP: i32 = 1 << 24;
 /// Kept frames (Graphics.freeze, transition) live above the bitmaps.
-const FIRST_KEEP: i32 = 1 << 26;
+use crate::atlas_codec::FIRST_KEEP;
 /// What a texture may measure before the device is open: a small, safe
 /// guess, so that an atlas built early is still one the device takes.
 const UNKNOWN_MAX_TEXTURE: i32 = 1024;

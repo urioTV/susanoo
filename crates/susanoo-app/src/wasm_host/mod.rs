@@ -1,0 +1,182 @@
+//! Native owner of a WASI game. A game can only access the directories it is
+//! given, and the renderer is driven on the same thread that calls `step`.
+
+mod gpu;
+
+use std::path::Path;
+
+use wasmtime::{
+    Config, Engine, Instance, Linker, Memory, Module, Result, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
+};
+use wasmtime_wasi::preview1::{self, WasiP1Ctx};
+use wasmtime_wasi::{DirPerms, FilePerms, WasiCtxBuilder};
+
+const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
+const AUDIO_FRAMES: usize = 8192;
+
+struct Host {
+    wasi: WasiP1Ctx,
+    limits: StoreLimits,
+}
+
+/// The host paths exposed to the module. None of these paths are exposed under
+/// their original names in the guest.
+pub struct Mounts<'a> {
+    pub game: &'a Path,
+    pub data: &'a Path,
+    /// The pinned Ruby distribution's `usr` tree (stdlib and encodings).
+    pub ruby_usr: Option<&'a Path>,
+}
+
+/// Creates a runtime with the same configuration for AOT and execution.
+/// `target` is only set for cross-compiling the bundled artifact.
+pub fn engine(target: Option<&str>) -> Result<Engine> {
+    let mut config = Config::new();
+    if let Some(target) = target {
+        config.target(target)?;
+    }
+    Engine::new(&config)
+}
+
+/// A reactor instance, loaded once and kept between frames.
+pub struct Game {
+    store: Store<Host>,
+    instance: Instance,
+    memory: Memory,
+    step: TypedFunc<(), i32>,
+    key: TypedFunc<(i32, i32), ()>,
+    audio: TypedFunc<(u32, u32), ()>,
+    audio_ptr: u32,
+}
+
+impl Game {
+    /// Instantiates a compiled guest and boots its engine (not the game
+    /// scripts, which start on the first step).
+    pub fn boot(module: &Module, mounts: Mounts<'_>, arguments: &[String]) -> Result<Self> {
+        let game = mounts.game.canonicalize()?;
+        let data = mounts.data.canonicalize()?;
+        if data.starts_with(&game) || game.starts_with(&data) {
+            return Err(wasmtime::Error::msg(
+                "game and writable data mounts must not overlap",
+            ));
+        }
+        let engine = module.engine();
+        let mut builder = WasiCtxBuilder::new();
+        builder
+            .inherit_stdout()
+            .inherit_stderr()
+            .env("HOME", "/data")
+            .env("XDG_DATA_HOME", "/data")
+            // Ruby's relocatable build cannot infer the install prefix from
+            // our reactor's synthetic argv[0].
+            .env("RUBYLIB", "/usr/local/lib/ruby/3.4.0")
+            .preopened_dir(game, "/game", DirPerms::READ, FilePerms::READ)?
+            .preopened_dir(data, "/data", DirPerms::all(), FilePerms::all())?;
+        if let Some(usr) = mounts.ruby_usr {
+            builder.preopened_dir(usr, "/usr", DirPerms::READ, FilePerms::READ)?;
+        }
+        let host = Host {
+            wasi: builder.build_p1(),
+            limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
+        };
+        let mut store = Store::new(engine, host);
+        store.limiter(|host| &mut host.limits);
+        let mut linker = Linker::new(engine);
+        preview1::add_to_linker_sync(&mut linker, |host: &mut Host| &mut host.wasi)?;
+        gpu::link(&mut linker)?;
+        let instance = linker.instantiate(&mut store, module)?;
+        instance
+            .get_typed_func::<(), ()>(&mut store, "_initialize")?
+            .call(&mut store, ())?;
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or_else(|| wasmtime::Error::msg("no guest memory"))?;
+        let alloc = instance.get_typed_func::<u32, u32>(&mut store, "susanoo_guest_alloc")?;
+        let free = instance.get_typed_func::<(u32, u32), ()>(&mut store, "susanoo_guest_free")?;
+        let argument =
+            instance.get_typed_func::<(u32, u32), ()>(&mut store, "susanoo_guest_argument")?;
+        let audio_ptr = alloc.call(&mut store, (AUDIO_FRAMES * 8) as u32)?;
+        for arg in ["susanoo", "--mkxpz-game-folder=/game"]
+            .into_iter()
+            .chain(arguments.iter().map(String::as_str))
+        {
+            let len = arg.len().try_into()?;
+            let ptr = alloc.call(&mut store, len)?;
+            memory.write(&mut store, ptr as usize, arg.as_bytes())?;
+            argument.call(&mut store, (ptr, len))?;
+            free.call(&mut store, (ptr, len))?;
+        }
+        crate::render::install();
+        let boot = instance.get_typed_func::<(), i32>(&mut store, "susanoo_guest_boot")?;
+        let mut game = Self {
+            step: instance.get_typed_func(&mut store, "susanoo_guest_step")?,
+            key: instance.get_typed_func(&mut store, "susanoo_guest_key")?,
+            audio: instance.get_typed_func(&mut store, "susanoo_guest_audio")?,
+            store,
+            instance,
+            memory,
+            audio_ptr,
+        };
+        if boot.call(&mut game.store, ())? != 0 {
+            return Err(wasmtime::Error::msg(format!(
+                "guest boot: {}",
+                game.status()?
+            )));
+        }
+        Ok(game)
+    }
+
+    fn status(&mut self) -> Result<String> {
+        let ptr = self
+            .instance
+            .get_typed_func::<(), u32>(&mut self.store, "susanoo_guest_status_ptr")?
+            .call(&mut self.store, ())? as usize;
+        let len = self
+            .instance
+            .get_typed_func::<(), u32>(&mut self.store, "susanoo_guest_status_len")?
+            .call(&mut self.store, ())? as usize;
+        let text = ptr
+            .checked_add(len)
+            .and_then(|end| self.memory.data(&self.store).get(ptr..end))
+            .ok_or_else(|| wasmtime::Error::msg("invalid guest status"))?;
+        Ok(String::from_utf8_lossy(text).into_owned())
+    }
+
+    /// Updates one input key before the next frame.
+    pub fn key(&mut self, scancode: i32, pressed: bool) -> Result<()> {
+        self.key
+            .call(&mut self.store, (scancode, i32::from(pressed)))
+    }
+
+    /// Runs one frame. `false` marks a clean exit, not a trap or script error.
+    pub fn step(&mut self) -> Result<bool> {
+        if self.step.call(&mut self.store, ())? != 0 {
+            return Ok(true);
+        }
+        let status = self.status()?;
+        if !status.is_empty() {
+            return Err(wasmtime::Error::msg(format!("guest step: {status}")));
+        }
+        Ok(false)
+    }
+
+    /// Pulls interleaved stereo samples at 48 kHz.
+    pub fn mix(&mut self, out: &mut [f32]) -> Result<()> {
+        if !out.len().is_multiple_of(2) || out.len() > AUDIO_FRAMES * 2 {
+            return Err(wasmtime::Error::msg("invalid stereo output size"));
+        }
+        self.audio
+            .call(&mut self.store, (self.audio_ptr, (out.len() / 2) as u32))?;
+        let base = self.audio_ptr as usize;
+        let buf = self
+            .memory
+            .data(&self.store)
+            .get(base..base + out.len() * 4)
+            .ok_or_else(|| wasmtime::Error::msg("invalid guest audio buffer"))?;
+        for (sample, bytes) in out.iter_mut().zip(buf.as_chunks::<4>().0) {
+            *sample = f32::from_le_bytes(*bytes);
+        }
+        Ok(())
+    }
+}

@@ -425,6 +425,7 @@ pub(crate) fn take_message() -> Option<String> {
 
 /// Forgets the boxes still queued for this run: the terminal cause repeats
 /// their text in full and is what the host shows.
+#[cfg_attr(target_os = "wasi", allow(dead_code))]
 pub(crate) fn clear_messages() {
     services().messages.clear();
 }
@@ -480,6 +481,7 @@ pub(crate) fn keep_screen_awake() {
 /// armed yet would see "no box" and return before the player ever saw the
 /// dialog — which is what `msgBoxDone.clear()` did in the C++
 /// `EventThread::showMessageBox`.
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn message_box_begin() {
     MESSAGE_BOX_DONE.store(false, Ordering::Release);
 }

@@ -18,8 +18,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -225,6 +223,38 @@ struct FileStamp {
 }
 
 impl FileStamp {
+    #[cfg(unix)]
+    fn from_metadata(m: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: m.dev(),
+            inode: m.ino(),
+            length: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }
+    }
+
+    /// WASI exposes no inode: the length and the modification time identify
+    /// an unchanged asset (the game folder is read-only there).
+    #[cfg(not(unix))]
+    fn from_metadata(m: &std::fs::Metadata) -> Self {
+        let modified = m
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or((0, 0), |since| {
+                (since.as_secs() as i64, i64::from(since.subsec_nanos()))
+            });
+        Self {
+            device: 0,
+            inode: 0,
+            length: m.len(),
+            modified,
+            changed: modified,
+        }
+    }
+
     fn of(file: &VfsFile) -> Option<Self> {
         let VfsFile::Disk(file) = file else {
             return None;
@@ -233,13 +263,7 @@ impl FileStamp {
         if !m.is_file() || m.len() > ASSET_MAX_ITEM {
             return None;
         }
-        Some(Self {
-            device: m.dev(),
-            inode: m.ino(),
-            length: m.len(),
-            modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
-        })
+        Some(Self::from_metadata(&m))
     }
 }
 
@@ -629,7 +653,7 @@ unsafe extern "C" fn list(
 /// engine's `createPathCache` did. Returns the entries and the file count, or
 /// `None` when the folder cannot be listed.
 pub(crate) fn list_root(root: &[u8]) -> Option<(Vec<Vec<u8>>, usize)> {
-    let root = Path::new(std::ffi::OsStr::from_bytes(root));
+    let root = &susanoo_core::os_path::path(root);
     let (entries, files) = take_prepared(root).or_else(|| list_folder(root))?;
     let built = vfs_host::with(|vfs| Cache::build(&entries, Some(vfs)))
         .unwrap_or_else(|| Cache::build(&entries, None));

@@ -70,7 +70,15 @@ unsafe extern "C" fn ram_megabytes(_user: *mut c_void) -> c_int {
     sysconf_megabytes().unwrap_or_default()
 }
 
+/// A WASI guest's memory is its linear memory: the host decides it, and the
+/// game sees no physical figure.
+#[cfg(target_os = "wasi")]
+fn sysconf_megabytes() -> Option<c_int> {
+    None
+}
+
 /// Physical memory in megabytes from `sysconf`, as the engine computed it.
+#[cfg(not(target_os = "wasi"))]
 fn sysconf_megabytes() -> Option<c_int> {
     // SAFETY: sysconf only reads the process's limits; both names are always
     // defined on the platforms the engine builds for.
@@ -86,9 +94,12 @@ fn sysconf_megabytes() -> Option<c_int> {
 
 /// `_SC_PHYS_PAGES` and `_SC_PAGESIZE` are the same values on every platform
 /// the engine builds for; spelled out so no libc crate is needed.
+#[cfg(not(target_os = "wasi"))]
 const SC_PAGESIZE: c_int = 30;
+#[cfg(not(target_os = "wasi"))]
 const SC_PHYS_PAGES: c_int = 85;
 
+#[cfg(not(target_os = "wasi"))]
 unsafe extern "C" {
     #[link_name = "sysconf"]
     fn libc_sysconf(name: c_int) -> i64;

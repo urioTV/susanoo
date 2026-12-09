@@ -202,7 +202,7 @@ fn terminated_by(terminate: Option<TerminateRequested>) -> impl Fn() -> bool {
 
 /// The VM configuration as the owned copy the VM and the runner use, so nothing
 /// names the engine's memory once the call is under way.
-struct VmCall {
+pub(crate) struct VmCall {
     options: susanoo_ruby::vm::Options,
     scripts: Option<susanoo_ruby::runner::Scripts>,
     terminate: Option<TerminateRequested>,
@@ -240,6 +240,20 @@ unsafe fn copy_vm_config(config: *const VmConfig) -> Option<VmCall> {
 /// caller after this returns) can never run before `ruby_cleanup`. The host's
 /// start-up calls it through [`run_vm_now`]; no C++ does any more.
 unsafe fn run_vm_inner(config: *const VmConfig) -> Result<(), String> {
+    // SAFETY: the caller's contract.
+    let (vm, call) = unsafe { start_vm(config) }?;
+    run_scripts(vm.ruby(), &call)?;
+    vm.finish();
+    crate::host::log("ruby: the VM finished");
+    Ok(())
+}
+
+/// The VM's start: up, the classes defined, the companion's hook installed.
+/// The scripts are the second half ([`run_scripts`]); a host that steps the
+/// game frame by frame (the WASI guest) runs them on a fiber of their own.
+pub(crate) unsafe fn start_vm(
+    config: *const VmConfig,
+) -> Result<(susanoo_ruby::vm::Vm, VmCall), String> {
     // SAFETY: the engine keeps the config and its strings alive for the call.
     let call = unsafe { copy_vm_config(config) }.ok_or("the engine passed no VM configuration")?;
     let engine = &ENGINE;
@@ -266,14 +280,17 @@ unsafe fn run_vm_inner(config: *const VmConfig) -> Result<(), String> {
         if let Err(error) = crate::companion::install(ruby) {
             crate::host::log(&format!("companion: not installed: {error}"));
         }
-        if let Some(scripts) = &call.scripts {
-            susanoo_ruby::runner::run(ruby, scripts, &terminated_by(call.terminate))
-                .map_err(|error| format!("the script runner: {error}"))?;
-            crate::host::log("ruby: the script runner");
-        }
     }
-    vm.finish();
-    crate::host::log("ruby: the VM finished");
+    Ok((vm, call))
+}
+
+/// The game's scripts, through the runner.
+pub(crate) fn run_scripts(ruby: &magnus::Ruby, call: &VmCall) -> Result<(), String> {
+    if let Some(scripts) = &call.scripts {
+        susanoo_ruby::runner::run(ruby, scripts, &terminated_by(call.terminate))
+            .map_err(|error| format!("the script runner: {error}"))?;
+        crate::host::log("ruby: the script runner");
+    }
     Ok(())
 }
 
@@ -458,6 +475,14 @@ pub(crate) fn check_reset() -> bool {
 /// stop and caught its own `throw`; the graphics engine has already decided and
 /// acknowledged both by the time it answers, so there is nothing left to raise
 /// here. A failure is the engine's message box, which reports nothing back.
+#[cfg(target_os = "wasi")]
+pub(crate) fn show_message_box(body: &str) {
+    // There is no UI thread in the guest to dismiss a synchronous native
+    // dialog. Preserve the message in the host logs without parking the VM.
+    crate::host::log(body);
+}
+
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn show_message_box(body: &str) {
     let Some((_sync, event)) = crate::engine::current_run() else {
         return;

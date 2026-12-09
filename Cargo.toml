@@ -13,6 +13,7 @@ members = [
   "crates/susanoo-ruby",
   "crates/susanoo-scene",
   "crates/susanoo-libretro",
+  "crates/susanoo-guest",
 ]
 
 [workspace.package]

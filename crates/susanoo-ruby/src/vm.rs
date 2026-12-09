@@ -123,7 +123,12 @@ impl Vm {
             rb_sys::ruby_init();
         }
 
-        let command_line = command_line(options);
+        let mut command_line = command_line(options);
+        // Unlike the native build, the WASI distribution starts without any
+        // installed gems. Do not autoload RubyGems from the VM prelude.
+        if cfg!(target_os = "wasi") {
+            command_line.insert(1, "--disable-gems".to_string());
+        }
         /* `ruby_options` may write to the strings (`setproctitle`), and it reads
          * them as C strings; the storage therefore outlives the call. */
         let mut arguments: Vec<Vec<u8>> = command_line
@@ -168,8 +173,23 @@ impl Vm {
             cleaned: false,
         };
         set_default_encodings(&vm.ruby)?;
+        if cfg!(target_os = "wasi") {
+            // The upstream WASI archive provides the three built-in
+            // encodings but omits their constants along with encdb.
+            vm.ruby
+                .eval::<Value>(
+                    "{ UTF_8: 'UTF-8', US_ASCII: 'US-ASCII', ASCII_8BIT: 'ASCII-8BIT', \
+                     BINARY: 'ASCII-8BIT' }.each { |name, enc| \
+                     Encoding.const_set(name, Encoding.find(enc)) unless Encoding.const_defined?(name, false) }",
+                )
+                .map_err(|error| format!("encoding constants: {error}"))?;
+        }
         set_argv(&options.launch_args)?;
-        set_load_path(&options.load_paths, options.current_directory.as_deref())?;
+        // With no explicit override, keep the mounted stdlib paths set by
+        // ruby_options on WASI. The native engine has its own search policy.
+        if !cfg!(target_os = "wasi") || !options.load_paths.is_empty() {
+            set_load_path(&options.load_paths, options.current_directory.as_deref())?;
+        }
         Ok(vm)
     }
 

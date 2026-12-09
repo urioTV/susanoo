@@ -54,6 +54,16 @@ pub fn installed() -> bool {
 /// pixels are the game screen, not the window: the same picture the host's
 /// surface would have carried.
 pub(crate) fn publish() {
+    // The WASI guest has no picture of its own (the host drew it): the
+    // finished frame is where the game hands control back to its host.
+    #[cfg(target_os = "wasi")]
+    crate::guest::frame_boundary();
+    #[cfg(not(target_os = "wasi"))]
+    publish_to_sink();
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn publish_to_sink() {
     let Some(shared) = SINK.get() else {
         return;
     };

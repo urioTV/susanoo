@@ -57,13 +57,18 @@ crates/susanoo-ruby     Ruby classes written in Rust (magnus), typed data and
 
 The workspace members are `susanoo-core`, `susanoo-app`, `susanoo-render`,
 `susanoo-audio`, `susanoo-movie`, `susanoo-font`, `susanoo-input`, `rgss`,
-`rmarshal`, `susanoo-ruby`, `susanoo-scene` and `susanoo-libretro`
-(`Cargo.toml`). There is no UI crate: the egui library, the winit loop and the
+`rmarshal`, `susanoo-ruby`, `susanoo-scene`, `susanoo-libretro` and
+`susanoo-guest` (`Cargo.toml`). There is no UI crate: the egui library, the winit loop and the
 desktop application were removed by the engine-only cutover.
 
 `susanoo-libretro` is not part of the Android application: it is the same engine
 built as a libretro core (`libsusanoo_libretro.so`, `docs/libretro.md`) for
 PokeDaisy's PC game screen, with no JNI and software pictures.
+
+The in-development [WASI guest](../crates/susanoo-guest/README.md) compiles
+these same engine modules and RGSS classes into a CRuby reactor. Wasmtime
+runs the reactor and forwards the graphics operations to the native renderer.
+The shipped Android and libretro paths have not switched to this backend yet.
 
 ### Rules of the architecture
 

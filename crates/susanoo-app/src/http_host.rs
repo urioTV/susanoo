@@ -3,6 +3,7 @@
 //! engine's `net/net.cpp` only converts between its maps and these pairs.
 
 use std::ffi::{CStr, CString, c_char};
+#[cfg(not(target_os = "wasi"))]
 use std::io::Read;
 use std::panic::{self, AssertUnwindSafe};
 
@@ -95,7 +96,15 @@ pub fn title_case(name: &str) -> String {
         .join("-")
 }
 
+/// A WASI guest has no network: every request fails as an offline device's
+/// would, and the game takes its no-internet path.
+#[cfg(target_os = "wasi")]
+pub fn perform(_request: &Request) -> Result<Reply, String> {
+    Err("network unavailable".to_string())
+}
+
 /// Performs `request`. Any status is a reply; only transport errors fail.
+#[cfg(not(target_os = "wasi"))]
 pub fn perform(request: &Request) -> Result<Reply, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)

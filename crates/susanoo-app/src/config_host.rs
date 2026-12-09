@@ -353,6 +353,7 @@ impl Env for RealEnv {
 /// `makeFolder`: a folder with mode 0700, created if missing; true when it
 /// exists afterwards (a path that is a file counts, as EEXIST did).
 fn make_folder(path: &str) -> bool {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

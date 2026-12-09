@@ -7,7 +7,6 @@
 //! stored in the archive, because the engine matches files by those bytes.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
@@ -59,7 +58,7 @@ unsafe extern "C" fn open(_user: *mut c_void, path: *const c_char, version: c_in
     let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: the caller passes a NUL-terminated string (see above).
         let path = unsafe { CStr::from_ptr(path) }.to_bytes();
-        open_archive(Path::new(std::ffi::OsStr::from_bytes(path)), version)
+        open_archive(&susanoo_core::os_path::path(path), version)
     }));
     match opened {
         Ok(Some(handle)) => Box::into_raw(Box::new(handle)).cast(),
@@ -217,6 +216,7 @@ mod tests {
     use super::*;
     use rgss::testing;
     use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);

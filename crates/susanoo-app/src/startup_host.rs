@@ -731,3 +731,86 @@ mod tests {
         );
     }
 }
+
+/// The WASI guest's start-up: the same configuration and steps as [`run`],
+/// up to the point where the native engine starts its RGSS thread, then the
+/// first half of that thread (the run and the VM with its classes). The game's
+/// scripts are left to the caller, which runs them on a fiber it steps one
+/// frame at a time; nothing here starts a thread or waits for one.
+#[cfg(target_os = "wasi")]
+pub(crate) struct GuestRun {
+    pub(crate) sync: *mut c_void,
+    pub(crate) event: *mut c_void,
+    pub(crate) vm: susanoo_ruby::vm::Vm,
+    pub(crate) call: crate::ruby_host::VmCall,
+    _owned: Box<VmOwned>,
+    _engine_run: Box<crate::engine::EngineRun>,
+}
+
+#[cfg(target_os = "wasi")]
+pub(crate) fn begin_guest(arguments: &[String]) -> Result<GuestRun, String> {
+    for message in working_directory(arguments) {
+        crate::host::log(&message);
+    }
+    load_configuration(arguments)?;
+    let rgss_version = number(field::RGSS_VERSION);
+    let refresh_rate = window::refresh_rate_hz();
+    let custom_data_path = text(field::CUSTOM_DATA_PATH);
+    crate::host::log(&version_message(rgss_version));
+
+    let mut run = Run::default();
+    for step in steps(refresh_rate) {
+        match step {
+            Step::WindowTitle => window::request_title(&text(field::WINDOW_TITLE)),
+            Step::Fullscreen => window::request_fullscreen(number(field::FULLSCREEN) != 0),
+            Step::ScreenSaver => window::keep_screen_awake(),
+            Step::NoSync => set_number(field::SYNC_TO_REFRESHRATE, 0),
+            Step::EventThread => run.event = event_loop::create_state(),
+            Step::RgssData => {
+                // SAFETY: the table is the host's own.
+                run.sync = unsafe { (HOST_SYNC.create)() };
+                set_flag(run.sync, sync_host::flag::RESET_FINISH, true);
+            }
+            Step::WindowSize => {
+                let (width, height) = window::drawable();
+                post_size(run.sync, sync_host::size::WINDOW, width, height);
+            }
+            Step::DrawableSize => {
+                let (width, height) = window::drawable();
+                post_size(run.sync, sync_host::size::DRAWABLE, width, height);
+            }
+            Step::Bindings => {
+                if let Ok(directory) = CString::new(custom_data_path.as_str()) {
+                    rgss_input::load_bindings_now(rgss_version, &directory);
+                }
+            }
+            // The native engine's thread and loop; the guest's caller is both.
+            _ => break,
+        }
+    }
+
+    RUN_SYNC.store(run.sync as usize, Ordering::SeqCst);
+    RUN_ACTIVE.store(true, Ordering::SeqCst);
+    let engine_run = Box::new(crate::engine::EngineRun {
+        sync: run.sync,
+        event: run.event,
+    });
+    crate::engine::set_engine_run(Some(&engine_run));
+    if shared_host::begin_run(refresh_rate, run.sync, run.event) != SHARED_STARTED {
+        let message = shared_host::last_error();
+        crate::startup_progress::set_failure(&message);
+        return Err(message);
+    }
+    crate::startup_progress::set(crate::startup_progress::Stage::Engine);
+    let owned = VmOwned::new();
+    // SAFETY: `owned` holds the configuration and its strings for the run.
+    let (vm, call) = unsafe { crate::ruby_host::start_vm(&owned.vm) }?;
+    Ok(GuestRun {
+        sync: run.sync,
+        event: run.event,
+        vm,
+        call,
+        _owned: owned,
+        _engine_run: engine_run,
+    })
+}

@@ -18,6 +18,14 @@ crate-type = ["cdylib", "rlib"]
 # The engine's fallback font is WenQuanYi Micro Hei instead of Liberation Sans
 # (font_host.rs). Off by default, as the meson option was.
 cjk-fallback-font = []
+# Native runtime for the WASI engine. The compiler is a development tool;
+# Android builds will load only the AOT artifact bundled with the application.
+wasm-host = ["dep:wasmtime", "dep:wasmtime-wasi"]
+wasm-compiler = ["wasm-host", "wasmtime/cranelift"]
+
+[[example]]
+name = "run_guest"
+required-features = ["wasm-compiler"]
 
 [dependencies]
 image.workspace = true
@@ -30,18 +38,23 @@ susanoo-audio.workspace = true
 susanoo-font.workspace = true
 susanoo-input = { path = "../susanoo-input" }
 susanoo-movie = { path = "../susanoo-movie" }
-# Draws the frames the engine describes, on Vulkan (render.rs).
-susanoo-render = { path = "../susanoo-render" }
 susanoo-ruby = { path = "../susanoo-ruby" }
 susanoo-scene = { path = "../susanoo-scene" }
-# HTTPLite (http_host.rs): rustls with the Mozilla roots, no system TLS.
-ureq = "3"
 magnus = "0.9"
 # The companion snapshot (companion.rs): a game's Hash, as JSON for the panel.
 serde_json.workspace = true
 rgss.workspace = true
+
+# The devices. A WASI guest has none: its host draws and plays for it.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+# Draws the frames the engine describes, on Vulkan (render.rs).
+susanoo-render = { path = "../susanoo-render" }
+# HTTPLite (http_host.rs): rustls with the Mozilla roots, no system TLS.
+ureq = "3"
 # The sound card: cpal picks ALSA, PipeWire or AAudio per platform.
 cpal.workspace = true
+wasmtime = { version = "=36.0.24", default-features = false, features = ["runtime", "std"], optional = true }
+wasmtime-wasi = { version = "=36.0.24", default-features = false, features = ["preview1"], optional = true }
 
 # The APK's assets: the Java AssetManager, reached through the activity.
 [target.'cfg(target_os = "android")'.dependencies]

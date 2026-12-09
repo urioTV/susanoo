@@ -15,6 +15,7 @@
 //! box) it asks as values in [`window`], and the host polls them.
 
 pub mod archives;
+pub mod atlas_codec;
 pub mod audio;
 mod bitmap_decode;
 pub mod bitmap_host;
@@ -31,6 +32,7 @@ pub mod engine;
 // its key tables are cross-platform so the desktop tests cover them. Nothing
 // else on the desktop drives a session, hence the allow.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg(not(target_os = "wasi"))]
 pub mod engine_jni;
 pub mod etc_host;
 pub mod event_loop;
@@ -44,17 +46,24 @@ pub mod frame_sink;
 pub mod fs_host;
 pub mod graphics_engine;
 pub mod graphics_host;
+#[cfg(target_os = "wasi")]
+pub mod guest;
 pub mod host;
 pub mod http_host;
 pub mod images;
 pub mod input;
 pub mod json_host;
+#[cfg(not(target_os = "wasi"))]
 pub mod main_surface;
 pub mod movie_player;
 pub mod movies;
 pub mod pad_source;
 pub mod pause;
 pub mod regions;
+#[cfg(not(target_os = "wasi"))]
+pub mod render;
+#[cfg(target_os = "wasi")]
+#[path = "render_guest.rs"]
 pub mod render;
 pub mod render_frame;
 pub mod rgss_input;
@@ -68,6 +77,8 @@ pub mod sync_host;
 pub mod system_host;
 pub mod values_host;
 pub mod vfs_host;
+#[cfg(all(not(target_os = "wasi"), feature = "wasm-host"))]
+pub mod wasm_host;
 pub mod window;
 
 /// The library's own version, for the host's diagnostics.

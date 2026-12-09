@@ -24,7 +24,6 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -115,7 +114,7 @@ fn walk_until_cancelled(root: &Path, cancelled: &impl Fn() -> bool) -> io::Resul
             if !relative.is_empty() {
                 relative.push(b'/');
             }
-            relative.extend_from_slice(item.file_name().as_bytes());
+            relative.extend_from_slice(crate::os_path::bytes(&item.file_name()));
 
             let file_type = item.file_type()?;
             if file_type.is_dir() {
@@ -162,7 +161,7 @@ fn archive_entries(path: &Path) -> Option<Vec<Vec<u8>>> {
             if !prefix.is_empty() {
                 prefix.push(b'/');
             }
-            prefix.extend_from_slice(part.as_bytes());
+            prefix.extend_from_slice(crate::os_path::bytes(part.as_ref()));
             if prefix != full {
                 let mut dir = prefix.clone();
                 dir.push(b'/');
@@ -186,7 +185,7 @@ pub fn fingerprint(root: &Path, entries: &[Vec<u8>]) -> io::Result<u64> {
 }
 
 fn directory_stamp(root: &Path, relative: &[u8]) -> io::Result<Option<u128>> {
-    let metadata = match fs::metadata(root.join(OsStr::from_bytes(relative))) {
+    let metadata = match fs::metadata(root.join(crate::os_path::from_bytes(relative))) {
         Ok(metadata) => metadata,
         // Directories contributed by an archive do not exist on disk.
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -204,7 +203,7 @@ fn directory_stamp(root: &Path, relative: &[u8]) -> io::Result<Option<u128>> {
 }
 
 fn fingerprint_with_workers(root: &Path, entries: &[Vec<u8>], workers: usize) -> io::Result<u64> {
-    let mut hash = hash_bytes(FNV_OFFSET, root.as_os_str().as_bytes());
+    let mut hash = hash_bytes(FNV_OFFSET, crate::os_path::path_bytes(root));
 
     let root_dir: &[u8] = b"";
     let subdirectories = entries
@@ -270,8 +269,8 @@ fn fingerprint_with_workers(root: &Path, entries: &[Vec<u8>], workers: usize) ->
     // A repacked archive leaves the folders untouched, so its own size and
     // modification time decide whether the listing is still current.
     for entry in entries.iter().filter(|entry| !is_dir(entry)) {
-        let relative = OsStr::from_bytes(entry);
-        if !is_archive_name(relative) {
+        let relative = crate::os_path::from_bytes(entry);
+        if !is_archive_name(&relative) {
             continue;
         }
         let path = root.join(relative);
@@ -296,7 +295,7 @@ fn fingerprint_with_workers(root: &Path, entries: &[Vec<u8>], workers: usize) ->
 fn is_archive_name(name: &OsStr) -> bool {
     match Path::new(name).extension() {
         Some(ext) => {
-            let ext = ext.as_bytes();
+            let ext = crate::os_path::bytes(ext);
             [b"rgssad", b"rgss2a", b"rgss3a"]
                 .iter()
                 .any(|suffix| ext.eq_ignore_ascii_case(*suffix))
@@ -398,7 +397,7 @@ pub fn default_cache_dir() -> PathBuf {
 fn cache_name(root: &Path) -> String {
     format!(
         "{:016x}.paths",
-        hash_bytes(FNV_OFFSET, root.as_os_str().as_bytes())
+        hash_bytes(FNV_OFFSET, crate::os_path::path_bytes(root))
     )
 }
 
@@ -476,7 +475,11 @@ fn write_cache(cache: &Path, print: u64, entries: &[Vec<u8>]) -> io::Result<()> 
         ));
     }
     let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(target_os = "wasi"))]
     let temporary = cache.with_extension(format!("{}.{}.tmp", std::process::id(), n));
+    // Each guest has a private data mount and WASI has no process IDs.
+    #[cfg(target_os = "wasi")]
+    let temporary = cache.with_extension(format!("guest.{n}.tmp"));
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -738,7 +741,7 @@ mod tests {
     fn names_that_are_not_utf8_are_kept_byte_for_byte() {
         let game = sample_game("bytes");
         let cache = temp_dir("bytes-cache");
-        let odd = OsStr::from_bytes(b"Data/caf\xe9\xff.rxdata");
+        let odd = crate::os_path::from_bytes(b"Data/caf\xe9\xff.rxdata");
         write(&game.join(odd), b"odd");
 
         let fresh = list(&game, &cache).unwrap();

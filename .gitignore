@@ -1,6 +1,7 @@
 /target
 /.direnv
 /.gradle
+/tests/experimental/wasm-wasmtime/.gradle/
 /.android-sdk
 /local.properties
 result

@@ -1,0 +1,18 @@
+[package]
+name = "susanoo-guest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Susanoo's engine as a WebAssembly (WASI) module: the game, its Ruby VM and the RGSS classes"
+
+[lib]
+# A static archive: `build-guest.sh` links it with CRuby's WASI archive into a
+# reactor module, which the native core runs (`crates/susanoo-libretro`).
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+susanoo-app.workspace = true

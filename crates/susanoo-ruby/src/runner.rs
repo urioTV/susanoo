@@ -116,6 +116,12 @@ pub fn run(ruby: &Ruby, scripts: &Scripts, terminated: Terminated<'_>) -> Result
         && !is_kind_of(exception, unsafe { rb_sys::rb_eSystemExit })
     {
         show_exception(ruby, exception, &script_names)?;
+        #[cfg(target_os = "wasi")]
+        if let Some(exception) = magnus::Exception::from_value(exception) {
+            // The guest has no native message box. Also report the error to
+            // the stepping host, which owns the UI and shutdown status.
+            return Err(exception.into());
+        }
     }
     Ok(())
 }

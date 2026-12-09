@@ -770,7 +770,19 @@ impl Transaction<'_> {
             }
             op::PIXELS => {
                 self.sync(id)?;
-                out.text = gpu::pixels(id).cast();
+                #[cfg(not(target_os = "wasi"))]
+                {
+                    out.text = gpu::pixels(id).cast();
+                }
+                #[cfg(target_os = "wasi")]
+                if gpu::texture(id) == 0 {
+                    // A mega tileset lives in the host's CPU store. The atlas
+                    // reads its cached guest copy, never a native address.
+                    let rows = self.pixels(id)?;
+                    if !rows.is_empty() {
+                        out.text = rows.as_ptr().cast();
+                    }
+                }
             }
             op::BLIT => {
                 let mut dest = r.rect;

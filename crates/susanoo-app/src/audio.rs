@@ -16,6 +16,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(not(target_os = "wasi"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use susanoo_audio::decode::{self, MidiSettings, PcmCache};
 use susanoo_audio::mixer::{Group, Mixer, MixerConfig, PlayPlan, Stream};
@@ -28,9 +29,11 @@ use crate::{files, vfs_host};
 
 /// Requested output rate when the device cannot be queried; a device that
 /// answers chooses its own rate, and the mixer resamples to it.
+#[cfg_attr(target_os = "wasi", allow(dead_code))]
 const OUTPUT_RATE: u32 = 48_000;
 /// Frames per callback, when the device accepts that size: about 21 ms at
 /// 48 kHz, short enough for sound effects to feel immediate.
+#[cfg_attr(target_os = "wasi", allow(dead_code))]
 const CALLBACK_FRAMES: u32 = 1024;
 /// Decoded sound effects kept in memory (mkxp-z keeps 10 MB too).
 const SE_CACHE_BYTES: usize = 10 * 1024 * 1024;
@@ -164,6 +167,7 @@ static MIXER: Mutex<Option<Mixer>> = Mutex::new(None);
 static MOVIE: Mutex<Option<(Feed, usize)>> = Mutex::new(None);
 
 /// The output stream. Kept alive for the whole process.
+#[cfg(not(target_os = "wasi"))]
 static OUTPUT: Mutex<Option<cpal::Stream>> = Mutex::new(None);
 
 /// Whether the host pulls the mix itself (`enable_pull`): the libretro core
@@ -295,6 +299,7 @@ fn fill(slot: &Mutex<Option<Mixer>>, out: &mut [f32]) {
 /// Writes the stereo mix `stereo` (interleaved L/R) into the device buffer
 /// `out`, `channels` per frame. Mono gets the average of the pair; more than
 /// two channels get the front pair and silence elsewhere.
+#[cfg_attr(target_os = "wasi", allow(dead_code))]
 fn map_frames<T: Copy>(
     stereo: &[f32],
     out: &mut [T],
@@ -316,6 +321,7 @@ fn map_frames<T: Copy>(
 }
 
 /// Builds the output stream for device samples of type `T`.
+#[cfg(not(target_os = "wasi"))]
 fn build_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -343,6 +349,7 @@ where
 
 /// Opens the default output device and starts it; returns its rate, which
 /// the mixer resamples to.
+#[cfg(not(target_os = "wasi"))]
 fn open_device() -> Result<u32, String> {
     let device = cpal::default_host()
         .default_output_device()
@@ -389,6 +396,12 @@ fn open_device() -> Result<u32, String> {
         .map_err(|err| format!("cannot start output: {err}"))?;
     *OUTPUT.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(stream);
     Ok(rate)
+}
+
+/// A WASI guest has no sound card: its host pulls the mix.
+#[cfg(target_os = "wasi")]
+fn open_device() -> Result<u32, String> {
+    Err("no audio output device in a WASI guest".into())
 }
 
 /// Runs `action`, logging instead of unwinding into C++.

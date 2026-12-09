@@ -1,0 +1,316 @@
+//! The engine as a WASI guest: one game, stepped one frame at a time by the
+//! native host that loaded the module.
+//!
+//! The native engine runs the game on its own thread and blocks that thread at
+//! every frame boundary. A WebAssembly module has one thread and returns to its
+//! host only when an export returns, so the game runs on a Ruby fiber instead:
+//! [`susanoo_guest_step`] transfers into it, and the frame boundary
+//! (`frame_sink::publish`, after the host drew the frame) transfers back to the
+//! fiber the step came from. `Fiber#transfer` is used both ways, so a game that
+//! calls `Graphics.update` inside a fiber of its own still reaches the host on
+//! every frame.
+//!
+//! Everything the game is — the Ruby heap, the fibers, the scene records, the
+//! mixer — lives in the module's linear memory, which is what makes a save
+//! state a copy of that memory (plus the host's textures).
+//!
+//! CRuby's WASI port implements `setjmp` and fiber switches with Asyncify:
+//! every call into Ruby happens under `rb_wasm_rt_start`, the loop that
+//! performs the unwinds and rewinds. The exports below are that wrapper and
+//! nothing more.
+
+use std::cell::RefCell;
+use std::ffi::{c_char, c_int};
+
+use magnus::{RModule, Ruby, Value, function, prelude::*};
+
+use crate::startup_host::GuestRun;
+
+unsafe extern "C" {
+    /// `wasm/runtime.c`: runs `main` inside the Asyncify unwind/rewind loop.
+    fn rb_wasm_rt_start(
+        main: unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int,
+        argc: c_int,
+        argv: *mut *mut c_char,
+    ) -> c_int;
+}
+
+/// The mixer's rate: the libretro host's, 48 kHz.
+pub const SAMPLE_RATE: u32 = 48_000;
+
+/// The module's one game.
+struct Guest {
+    run: GuestRun,
+    finished: bool,
+    pump: Option<crate::event_loop::GuestPump>,
+}
+
+// A WASI module has one thread: `thread_local` is how its non-`Sync` state is
+// a static.
+thread_local! {
+    static GUEST: RefCell<Option<Guest>> = const { RefCell::new(None) };
+    static ARGUMENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static STATUS: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The Ruby half of the stepping: the game's fiber and the transfers.
+const STEPPER: &str = r#"
+module Susanoo
+  module Guest
+    class << self
+      def start
+        @game = Fiber.new { Susanoo::Guest.__run_scripts }
+        @current = @game
+      end
+
+      # One frame: into the game until its next frame boundary. True while
+      # the game goes on.
+      def step
+        @main = Fiber.current
+        return false unless @current&.alive?
+        @current.transfer
+        @game.alive?
+      end
+
+      # The frame boundary, from inside the game: back to the host's step.
+      def frame
+        @current = Fiber.current
+        @main.transfer
+      end
+    end
+  end
+end
+"#;
+
+fn record_failure(message: String) {
+    crate::host::log(&format!("guest: {message}"));
+    STATUS.with(|status| *status.borrow_mut() = message);
+}
+
+fn guest_module(ruby: &Ruby) -> Result<RModule, magnus::Error> {
+    ruby.class_object()
+        .const_get::<_, RModule>("Susanoo")?
+        .const_get::<_, RModule>("Guest")
+}
+
+/// `Susanoo::Guest.__run_scripts`: the game, on its fiber.
+fn run_scripts_entry() {
+    // SAFETY: called by Ruby on the VM's (only) thread.
+    let ruby = unsafe { Ruby::get_unchecked() };
+    let call = GUEST.with(|guest| {
+        guest
+            .borrow()
+            .as_ref()
+            .map(|guest| &guest.run.call as *const crate::ruby_host::VmCall)
+    });
+    let outcome = match call {
+        // SAFETY: the call lives in the guest, which lives as long as the
+        // module; the game's fiber is its only reader and the cell is not
+        // borrowed while the game runs.
+        Some(call) => crate::ruby_host::run_scripts(&ruby, unsafe { &*call }),
+        None => Err("no game".to_string()),
+    };
+    if let Err(error) = outcome {
+        record_failure(error);
+    }
+    GUEST.with(|guest| {
+        if let Some(guest) = guest.borrow_mut().as_mut() {
+            guest.finished = true;
+        }
+    });
+    // The game is over: back to the step that ran it, for good.
+    if let Ok(module) = guest_module(&ruby) {
+        let _ = module.funcall::<_, _, Value>("frame", ());
+    }
+}
+
+unsafe extern "C" fn boot_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
+    let arguments = ARGUMENTS.with(|arguments| arguments.borrow().clone());
+    let run = match crate::startup_host::begin_guest(&arguments) {
+        Ok(run) => run,
+        Err(error) => {
+            record_failure(error);
+            return 1;
+        }
+    };
+    let defined = (|| -> Result<(), magnus::Error> {
+        let ruby = run.vm.ruby();
+        ruby.eval::<Value>(STEPPER)?;
+        let guest = guest_module(ruby)?;
+        guest.define_singleton_method("__run_scripts", function!(run_scripts_entry, 0))?;
+        guest.funcall::<_, _, Value>("start", ())?;
+        Ok(())
+    })();
+    if let Err(error) = defined {
+        record_failure(format!("the stepper: {error}"));
+        return 1;
+    }
+    let pump = crate::event_loop::guest_pump(run.sync, run.event);
+    GUEST.with(|guest| {
+        *guest.borrow_mut() = Some(Guest {
+            run,
+            finished: false,
+            pump,
+        });
+    });
+    0
+}
+
+unsafe extern "C" fn step_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
+    // SAFETY: the VM is up (`boot` succeeded) and this is its thread.
+    let ruby = unsafe { Ruby::get_unchecked() };
+    match guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, bool>("step", ())) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(error) => {
+            record_failure(format!("the step: {error}"));
+            0
+        }
+    }
+}
+
+/// Called by the frame cycle when a frame is finished: back to the host.
+pub(crate) fn frame_boundary() {
+    // Startup can ask the frame cycle to show a failure before a VM exists.
+    if !GUEST.with(|guest| guest.borrow().is_some()) {
+        return;
+    }
+    // SAFETY: the frame cycle runs on the VM's thread, inside the game's fiber.
+    let ruby = unsafe { Ruby::get_unchecked() };
+    if let Err(error) =
+        guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, Value>("frame", ()))
+    {
+        record_failure(format!("the frame boundary: {error}"));
+    }
+}
+
+/// The host's events (keys) before a frame, as the native event thread
+/// handles them between frames. `false` once the game was asked to end.
+fn pump_events() -> bool {
+    GUEST.with(|guest| {
+        let mut guest = guest.borrow_mut();
+        match guest.as_mut().and_then(|guest| guest.pump.as_mut()) {
+            Some(pump) => crate::event_loop::guest_drain(pump),
+            None => true,
+        }
+    })
+}
+
+// --- the exports -------------------------------------------------------------
+
+/// A buffer of `len` bytes the host writes arguments into.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_alloc(len: usize) -> *mut u8 {
+    let buffer = vec![0u8; len.max(1)].into_boxed_slice();
+    Box::into_raw(buffer).cast()
+}
+
+/// Frees a buffer from [`susanoo_guest_alloc`].
+///
+/// # Safety
+/// `pointer` and `len` are one allocation's, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_free(pointer: *mut u8, len: usize) {
+    // SAFETY: the caller's contract.
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(pointer, len.max(1))) });
+}
+
+/// One argument of the engine's command line, before [`susanoo_guest_boot`].
+///
+/// # Safety
+/// `text` names `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_argument(text: *const u8, len: usize) {
+    // SAFETY: the caller's contract.
+    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
+    let argument = String::from_utf8_lossy(bytes).into_owned();
+    ARGUMENTS.with(|arguments| arguments.borrow_mut().push(argument));
+}
+
+/// Starts the engine and the VM, and prepares the game's fiber. 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_boot() -> c_int {
+    crate::engine::install();
+    crate::audio::enable_pull(SAMPLE_RATE);
+    crate::audio::install(&susanoo_core::engine::LaunchSettings::default());
+    crate::graphics_host::set_frame_limit(true);
+    // SAFETY: the reactor's constructors ran; `boot_main` runs inside the loop.
+    unsafe { rb_wasm_rt_start(boot_main, 0, std::ptr::null_mut()) }
+}
+
+/// One frame of the game. 1 while it goes on, 0 once it ended.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_step() -> c_int {
+    if !pump_events() {
+        crate::event_loop::request_termination_now();
+    }
+    let finished = GUEST.with(|guest| guest.borrow().as_ref().is_none_or(|guest| guest.finished));
+    if finished {
+        return 0;
+    }
+    // SAFETY: as in `susanoo_guest_boot`.
+    let next = unsafe { rb_wasm_rt_start(step_main, 0, std::ptr::null_mut()) };
+    if GUEST.with(|guest| guest.borrow().as_ref().is_some_and(|guest| guest.finished)) {
+        return 0;
+    }
+    next
+}
+
+/// A key the host's pad changed, as the native host posts it.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_key(scancode: c_int, pressed: c_int) {
+    crate::window::post_event(&crate::events::Event::Key {
+        scancode,
+        pressed: pressed != 0,
+        repeat: false,
+    });
+}
+
+/// Mixes `frames` stereo frames of the game's sound into `out` (f32, L then R).
+///
+/// # Safety
+/// `out` names `frames * 2` writable floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_audio(out: *mut f32, frames: usize) {
+    // SAFETY: the caller's contract.
+    let samples = unsafe { std::slice::from_raw_parts_mut(out, frames * 2) };
+    crate::audio::pull_stereo(samples);
+}
+
+/// The game's frame rate.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_frame_rate() -> c_int {
+    crate::graphics_host::frame_rate()
+}
+
+/// The game's screen size, two ints written into `out`.
+///
+/// # Safety
+/// `out` names two writable ints.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_screen_size(out: *mut c_int) {
+    let [width, height] = crate::graphics_host::screen_size();
+    // SAFETY: the caller's contract.
+    unsafe {
+        *out = width;
+        *out.add(1) = height;
+    }
+}
+
+/// A reset at the game's next frame boundary (F12's path).
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_reset() {
+    crate::event_loop::request_reset();
+}
+
+/// The last failure as UTF-8 (`susanoo_guest_status_len` bytes), empty when none.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_status_ptr() -> *const u8 {
+    STATUS.with(|status| status.borrow().as_ptr())
+}
+
+/// The length of [`susanoo_guest_status_ptr`].
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_status_len() -> usize {
+    STATUS.with(|status| status.borrow().len())
+}

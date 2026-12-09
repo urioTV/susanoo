@@ -698,107 +698,142 @@ pub fn request_reset() {
 /* ---- the loop ----------------------------------------------------------- */
 
 fn run(state: &EventLoop, engine: &EngineData) {
-    // SAFETY: the run's sync state, created with it and freed after this loop.
-    let Some(sync) = (unsafe { engine.sync.as_ref() }) else {
-        crate::host::log("event loop: the engine passed no sync state");
+    let Some(mut pump) = Pump::begin(state, engine) else {
         return;
     };
-    // SAFETY: the engine's configuration accessor, valid for the call.
-    let mut config = EngineConfig::default();
-    unsafe { (engine.config)(engine.rt, &mut config) };
+    while pump.turn(state, engine, true) {}
+    pump.finish();
+}
 
-    let mut view = View {
-        fullscreen: config.fullscreen != 0,
-        alt_modifier: config.any_alt_toggle_fs != 0,
-        displaying_fps: config.display_fps != 0,
-        print_fps: config.print_fps != 0,
-        enable_reset: config.enable_reset != 0,
-        enable_settings: config.enable_settings != 0,
-        have_shared_state: config.have_shared_state != 0,
-        // SAFETY: the accessor's title lives until the loop returns.
-        title: unsafe { c_text(config.window_title) },
-        pending_title: String::new(),
-        have_pending_title: false,
-        cursor_in_window: false,
-        window_focused: true,
-        game: [0; 4],
-        pointer: (0, 0),
-        cursor_timer: false,
-        window: (0, 0),
-        terminate: false,
-        resetting: false,
-    };
-    state.fullscreen.store(view.fullscreen, Ordering::SeqCst);
-    if view.displaying_fps || view.print_fps {
-        state.fps.store(true, Ordering::SeqCst);
+/// The loop's state between turns: the native loop turns it until it ends;
+/// a host that steps the engine itself (the WASI guest) turns it once per
+/// frame without waiting for events.
+pub(crate) struct Pump<'a> {
+    sync: &'a EngineSync,
+    view: View,
+    /// The last non-blocking turn found no event.
+    idle: bool,
+}
+
+impl<'a> Pump<'a> {
+    /// Reads the configuration and posts the window's size: what the loop did
+    /// before its first event. `None` without a sync state.
+    pub(crate) fn begin(state: &EventLoop, engine: &'a EngineData) -> Option<Self> {
+        // SAFETY: the run's sync state, created with it and freed after this loop.
+        let Some(sync) = (unsafe { engine.sync.as_ref() }) else {
+            crate::host::log("event loop: the engine passed no sync state");
+            return None;
+        };
+        // SAFETY: the engine's configuration accessor, valid for the call.
+        let mut config = EngineConfig::default();
+        unsafe { (engine.config)(engine.rt, &mut config) };
+
+        let mut view = View {
+            fullscreen: config.fullscreen != 0,
+            alt_modifier: config.any_alt_toggle_fs != 0,
+            displaying_fps: config.display_fps != 0,
+            print_fps: config.print_fps != 0,
+            enable_reset: config.enable_reset != 0,
+            enable_settings: config.enable_settings != 0,
+            have_shared_state: config.have_shared_state != 0,
+            // SAFETY: the accessor's title lives until the loop returns.
+            title: unsafe { c_text(config.window_title) },
+            pending_title: String::new(),
+            have_pending_title: false,
+            cursor_in_window: false,
+            window_focused: true,
+            game: [0; 4],
+            pointer: (0, 0),
+            cursor_timer: false,
+            window: (0, 0),
+            terminate: false,
+            resetting: false,
+        };
+        state.fullscreen.store(view.fullscreen, Ordering::SeqCst);
+        if view.displaying_fps || view.print_fps {
+            state.fps.store(true, Ordering::SeqCst);
+        }
+
+        {
+            let drawable = window::drawable();
+            view.window = drawable;
+            // The window exists before this loop: post its size once so the
+            // renderer does not keep the default 640x480. The window's size and the
+            // drawable's are the same here, as they were.
+            sync.post_size(sync_host::size::WINDOW, drawable.0, drawable.1);
+            sync.post_size(sync_host::size::DRAWABLE, drawable.0, drawable.1);
+        }
+
+        window::request_text_input(false);
+        state.take_text();
+
+        Some(Self {
+            sync,
+            view,
+            idle: false,
+        })
     }
 
-    {
-        let drawable = window::drawable();
-        view.window = drawable;
-        // The window exists before this loop: post its size once so the
-        // renderer does not keep the default 640x480. The window's size and the
-        // drawable's are the same here, as they were.
-        sync.post_size(sync_host::size::WINDOW, drawable.0, drawable.1);
-        sync.post_size(sync_host::size::DRAWABLE, drawable.0, drawable.1);
-    }
+    /// Handles the engine's messages and the events queued so far (waiting
+    /// for one when `block`). `false` once the loop has to end.
+    pub(crate) fn turn(&mut self, state: &EventLoop, engine: &EngineData, block: bool) -> bool {
+        let sync = self.sync;
+        self.idle = false;
+        let view = &mut self.view;
 
-    window::request_text_input(false);
-    state.take_text();
-
-    while !view.terminate {
         // The engine's own messages first: they are cheap and the host may be
         // blocked on nothing.
         while let Some(message) = state.take() {
             if message.kind == window::QUIT {
                 view.terminate = true;
-                break;
+                return false;
             }
             match message.a {
                 request::SET_CURSOR_VISIBLE if message.kind == window::ENGINE => {
                     state.show_cursor.store(message.b != 0, Ordering::SeqCst);
-                    focused_cursor(state, &view);
+                    focused_cursor(state, view);
                     continue;
                 }
                 UPDATE_SCREEN_RECT if message.kind == window::ENGINE => {
                     view.game = [message.b, message.c, message.d, message.values[0] as i32];
-                    focused_cursor(state, &view);
+                    focused_cursor(state, view);
                     continue;
                 }
                 _ => {}
             }
-            handle_message(state, &mut view, sync, engine, &message);
+            handle_message(state, view, sync, engine, &message);
         }
 
         if view.terminate {
-            break;
+            return false;
         }
 
-        let Some(event) = window::wait_event(-1) else {
-            continue;
+        let Some(event) = window::wait_event(if block { -1 } else { 0 }) else {
+            self.idle = true;
+            return !view.terminate;
         };
         if event.kind == window::NONE {
-            continue;
+            return true;
         }
 
         // Susanoo sees every event first (on-screen pad, overlays).
         if crate::engine::filter_event(&event) {
-            continue;
+            return true;
         }
 
         if handle_app_event(sync, &event) {
-            continue;
+            return true;
         }
 
         match event.kind {
-            window::WINDOW => handle_window_event(state, &mut view, sync, &event),
+            window::WINDOW => handle_window_event(state, view, sync, &event),
             window::TEXT => state.push_text(&event_text(&event)),
             window::QUIT => {
                 view.terminate = true;
                 crate::host::log("EventThread termination requested");
             }
-            window::KEY_DOWN => handle_key_down(state, &mut view, sync, &event),
-            window::KEY_UP => handle_key_up(&mut view, sync, &event),
+            window::KEY_DOWN => handle_key_down(state, view, sync, &event),
+            window::KEY_UP => handle_key_up(view, sync, &event),
             window::PAD_ADDED => crate::host::log("input: controller connected"),
             window::PAD_REMOVED => {
                 crate::host::log("input: controller disconnected");
@@ -809,17 +844,35 @@ fn run(state: &EventLoop, engine: &EngineData) {
                 view.cursor_timer = true;
                 // The pointer's presence only: a mouse motion did not look at
                 // the focus (as the C++ did not).
-                update_cursor(state, &view, view.cursor_in_window);
+                update_cursor(state, view, view.cursor_in_window);
             }
             window::FINGER_DOWN | window::FINGER_MOTION | window::FINGER_UP => {
                 state.touch(&event, view.window);
             }
             _ => {}
         }
+        !view.terminate
     }
 
-    // Just in case.
-    sync.resume();
+    /// Handles everything queued now, without waiting. `false` once the loop
+    /// has to end.
+    #[cfg(target_os = "wasi")]
+    pub(crate) fn drain(&mut self, state: &EventLoop, engine: &EngineData) -> bool {
+        loop {
+            if !self.turn(state, engine, false) {
+                return false;
+            }
+            if self.idle {
+                return true;
+            }
+        }
+    }
+
+    /// The loop is over.
+    pub(crate) fn finish(&self) {
+        // Just in case.
+        self.sync.resume();
+    }
 }
 
 /// The app's lifecycle, as the host's event loop delivers it.
@@ -1155,5 +1208,54 @@ mod tests {
         state.push_text(&"y".repeat(TEXT_LIMIT + 10));
         state.push_text("more");
         assert_eq!(state.take_text().len(), TEXT_LIMIT + 10);
+    }
+}
+
+/// The WASI guest's loop: the same handling as the native loop, turned once
+/// per frame by the guest's step instead of waiting on its own thread.
+#[cfg(target_os = "wasi")]
+pub(crate) struct GuestPump {
+    pump: Pump<'static>,
+    engine: &'static EngineData,
+    state: &'static EventLoop,
+}
+
+/// Starts the guest's loop over the run's handles. `None` without them.
+#[cfg(target_os = "wasi")]
+pub(crate) fn guest_pump(sync: *mut c_void, state: *mut c_void) -> Option<GuestPump> {
+    if sync.is_null() || state.is_null() {
+        return None;
+    }
+    // The run lives as long as the module: the guest runs one game and its
+    // handles are never freed, so leaking the loop's view of them is sound.
+    let engine: &'static EngineData = Box::leak(Box::new(EngineData {
+        rt: std::ptr::null_mut(),
+        sync: sync.cast(),
+        config: engine_config,
+        set_title: engine_set_title,
+    }));
+    // SAFETY: `state` is the run's loop state (`create_state`), never freed.
+    let state: &'static EventLoop = unsafe { &*state.cast::<EventLoop>() };
+    let pump = Pump::begin(state, engine)?;
+    Some(GuestPump {
+        pump,
+        engine,
+        state,
+    })
+}
+
+/// Handles everything queued since the last frame. `false` once the game was
+/// asked to end.
+#[cfg(target_os = "wasi")]
+pub(crate) fn guest_drain(pump: &mut GuestPump) -> bool {
+    pump.pump.drain(pump.state, pump.engine)
+}
+
+/// Asks the run to end from the guest's own step (the host's quit).
+#[cfg(target_os = "wasi")]
+pub(crate) fn request_termination_now() {
+    if let Some((sync, _event)) = crate::engine::current_run() {
+        // SAFETY: the run's handle; the flag is the one the native loop sets.
+        unsafe { (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::TERM, 1) };
     }
 }
