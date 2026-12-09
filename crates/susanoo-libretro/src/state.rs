@@ -6,7 +6,7 @@ use std::path::Path;
 use flate2::{Compression, bufread::ZlibDecoder, write::ZlibEncoder};
 use sha2::{Digest, Sha256};
 
-pub(crate) const MAX_BYTES: usize = 512 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 1024 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"SUSRET01";
 const HEADER: usize = 8 + 8 + 4 + 32;
 

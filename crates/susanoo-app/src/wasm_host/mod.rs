@@ -16,7 +16,11 @@ use wasmtime::{
 use wasmtime_wasi::preview1::{self, WasiP1Ctx};
 use wasmtime_wasi::{DirPerms, FilePerms, HostMonotonicClock, WasiCtxBuilder};
 
-const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
+/// The guest's linear memory, and with it the largest save state: RPG Maker
+/// games keep their bitmaps and caches in it, and a large Essentials game
+/// (Infinite Fusion) passes 512 MiB before its first map. A wasm32 module
+/// cannot address more than 4 GiB; this is what the states are bounded by.
+const MEMORY_LIMIT: usize = 2 * 1024 * 1024 * 1024;
 const AUDIO_FRAMES: usize = 8192;
 
 struct Host {

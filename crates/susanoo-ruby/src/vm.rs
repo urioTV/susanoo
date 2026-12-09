@@ -183,6 +183,11 @@ impl Vm {
                      Encoding.const_set(name, Encoding.find(enc)) unless Encoding.const_defined?(name, false) }",
                 )
                 .map_err(|error| format!("encoding constants: {error}"))?;
+            // Games are written for mkxp-z's Ruby 3.1; the WASI guest runs
+            // 3.4, which dropped these. Restore exactly the 3.1 behaviour.
+            vm.ruby
+                .eval::<Value>(RUBY_31_COMPAT)
+                .map_err(|error| format!("Ruby 3.1 compatibility: {error}"))?;
         }
         set_argv(&options.launch_args)?;
         // With no explicit override, keep the mounted stdlib paths set by
@@ -354,6 +359,25 @@ fn utf8_string(bytes: &[u8]) -> Result<RString, String> {
     RString::from_value(unsafe { Value::from_raw(value) })
         .ok_or_else(|| "rb_utf8_str_new made no string".to_string())
 }
+
+/// What Ruby 3.2-3.4 removed and RGSS games (written for mkxp-z's Ruby 3.1)
+/// still call. Each is the 3.1 definition; nothing is added that 3.1 lacked.
+const RUBY_31_COMPAT: &str = r#"
+[File, Dir].each do |klass|
+  unless klass.respond_to?(:exists?)
+    klass.define_singleton_method(:exists?) { |path| klass.exist?(path) }
+  end
+end
+unless FileTest.respond_to?(:exists?)
+  FileTest.define_singleton_method(:exists?) { |path| FileTest.exist?(path) }
+end
+Object.const_set(:Fixnum, Integer) unless Object.const_defined?(:Fixnum, false)
+Object.const_set(:Bignum, Integer) unless Object.const_defined?(:Bignum, false)
+{ taint: :self, untaint: :self, trust: :self, untrust: :self, tainted?: false, untrusted?: false }.each do |name, answer|
+  next if Object.method_defined?(name)
+  Object.send(:define_method, name) { answer == :self ? self : answer }
+end
+"#;
 
 #[cfg(test)]
 mod tests {

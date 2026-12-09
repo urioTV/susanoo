@@ -52,6 +52,9 @@ same frontend directory in both builds.
 - Loading boots a fresh guest from the same mounts and writes the memory, the
   bitmaps and the picture into it. A refused state (another build, a tampered
   blob, a game folder that changed) leaves the running game untouched.
+- A state is as large as the game: the guest's linear memory holds its bitmaps
+  and caches. The PokeDaisy fixture's is about 40 MB, a large Essentials game's
+  (Infinite Fusion) about 760 MB, and the envelope is capped at 1 GiB.
 - The monotonic clock keeps its epoch, so the restored game's timers continue.
 - Not restored: the companion channel's snapshot and pending pick (cleared on
   load), audio positions beyond the owed frame count, and any descriptor a game

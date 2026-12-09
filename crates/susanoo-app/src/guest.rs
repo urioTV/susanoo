@@ -28,6 +28,7 @@ use crate::startup_host::GuestRun;
 
 unsafe extern "C" {
     fn susanoo_guest_no_open_files() -> c_int;
+    fn rb_wasm_get_stack_pointer() -> *mut std::ffi::c_void;
 
     /// `wasm/runtime.c`: runs `main` inside the Asyncify unwind/rewind loop.
     fn rb_wasm_rt_start(
@@ -61,8 +62,14 @@ const STEPPER: &str = r#"
 module Susanoo
   module Guest
     class << self
+      # Made at the top level with public visibility: the game's scripts
+      # are evaluated from this block, and RGSS1 runs them as `nil.eval`.
+      # mkxp-z called that eval from C, so a top-level `def` became a public
+      # method of Object; games call such methods with explicit receivers
+      # (Infinite Fusion's `GenOneStyle#dispose`). A block written inside
+      # this class would put them here instead.
       def start
-        @game = Fiber.new { Susanoo::Guest.__run_scripts }
+        @game = TOPLEVEL_BINDING.eval("Fiber.new { public; Susanoo::Guest.__run_scripts }")
         @current = @game
       end
 
@@ -110,6 +117,14 @@ fn guest_module(ruby: &Ruby) -> Result<RModule, magnus::Error> {
         .const_get::<_, RModule>("Guest")
 }
 
+/// `Susanoo::Guest.__stack_pointer`: the guest's C stack pointer, for the
+/// tests that prove it does not creep (a fiber switch under a rescue used to
+/// lose a few hundred bytes per exception).
+fn stack_pointer() -> i64 {
+    // SAFETY: CRuby's WASI runtime is linked in.
+    unsafe { rb_wasm_get_stack_pointer() as usize as i64 }
+}
+
 /// `Susanoo::Guest.__run_scripts`: the game, on its fiber.
 fn run_scripts_entry() {
     // SAFETY: called by Ruby on the VM's (only) thread.
@@ -155,6 +170,7 @@ unsafe extern "C" fn boot_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
         ruby.eval::<Value>(STEPPER)?;
         let guest = guest_module(ruby)?;
         guest.define_singleton_method("__run_scripts", function!(run_scripts_entry, 0))?;
+        guest.define_singleton_method("__stack_pointer", function!(stack_pointer, 0))?;
         guest.funcall::<_, _, Value>("start", ())?;
         Ok(())
     })();

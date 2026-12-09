@@ -53,6 +53,15 @@ fn main() -> Result<()> {
             let mut count = 0;
             let mut request = None;
             let mut audible = false;
+            // `SUSANOO_GUEST_PRESS=120:40,300:40` taps a key (scancode) at a frame.
+            let presses: Vec<(usize, i32)> = std::env::var("SUSANOO_GUEST_PRESS")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|item| {
+                    let (frame, key) = item.split_once(':')?;
+                    Some((frame.parse().ok()?, key.parse().ok()?))
+                })
+                .collect();
             for step in 0..frames.parse::<usize>()? {
                 if pokedaisy {
                     use susanoo_input::scancode::{A, DOWN, ESCAPE, LSHIFT, RETURN, RIGHT};
@@ -66,6 +75,11 @@ fn main() -> Result<()> {
                     ];
                     for (key, held) in keys {
                         game.key(i32::from(key), held)?;
+                    }
+                }
+                for &(frame, key) in &presses {
+                    if step == frame || step == frame + 3 {
+                        game.key(key, step == frame)?;
                     }
                 }
                 if smoke && step == 1 {

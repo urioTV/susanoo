@@ -6,6 +6,17 @@ raise 'broken JSON' unless JSON.parse(JSON.generate({'rgss' => 3})) == {'rgss' =
 raise 'broken zlib' unless Zlib::Inflate.inflate(Zlib::Deflate.deflate('rgss')) == 'rgss'
 raise 'broken digest' unless Digest::SHA256.hexdigest('') == 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 
+# A top-level `def` must be callable with an implicit receiver, as
+# Infinite Fusion's Main calls load_scripts_from_folder (RGSS1 evaluates
+# sections with self == nil), and public, as its GenOneStyle#dispose is.
+def wasm_top_level_helper = :top
+raise 'top-level def not on Object' unless wasm_top_level_helper == :top && Object.new.wasm_top_level_helper == :top
+
+# Ruby 3.1 names RGSS games still use (mkxp-z ships 3.1; the guest is 3.4).
+raise 'File.exists?' unless File.exists?('Game.ini') && !File.exists?('nope') && Dir.exists?('Data')
+raise 'Fixnum' unless 1.is_a?(Fixnum) && Bignum == Integer
+raise 'taint' unless 'x'.taint == 'x' && !'x'.tainted?
+
 sprite = Sprite.new
 sprite.bitmap = Bitmap.new(24, 24)
 sprite.bitmap.fill_rect(0, 0, 24, 24, Color.new(220, 20, 10))

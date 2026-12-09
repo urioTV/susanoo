@@ -49,3 +49,19 @@ ends with `SystemStackError` after roughly 3800 frames.
 
 This path is not yet a replacement for the shipped native runtime. JNI,
 platform parity and the public libretro save-state ABI are still in development.
+
+## The Ruby the games expect
+
+The guest runs CRuby 3.4; mkxp-z ships 3.1. `vm.rs` restores what games still
+call (`File.exists?`, `Dir.exists?`, `FileTest.exists?`, `Fixnum`, `Bignum`,
+`taint`), and the game's fiber is created through `TOPLEVEL_BINDING` so the
+scripts RGSS1 evaluates as `nil.eval` behave as they did: their top-level
+`def`s are public methods of `Object` (Infinite Fusion calls
+`GenOneStyle#dispose` with an explicit receiver).
+
+`setjmp_fix.c` carries upstream ruby/ruby 72fc9c7b15 into the pinned 3.4.1
+archive: a Ruby exception rescued inside the game's fiber used to leave the C
+stack pointer below the rescue frame, losing a few hundred bytes per exception
+until `SystemStackError` (Essentials rescues constantly, so Infinite Fusion
+died in seconds). `check-longrun.sh` rescues twice per frame for 4200 frames
+and fails if the pointer moves by more than 1 KiB.

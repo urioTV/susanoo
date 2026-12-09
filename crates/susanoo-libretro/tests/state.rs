@@ -181,7 +181,7 @@ fn a_restored_state_continues_the_same_pictures() {
     boot(&game);
     assert_eq!(
         susanoo_libretro_state_load_limit(),
-        512 * 1024 * 1024,
+        1024 * 1024 * 1024,
         "the host's ceiling for a state blob"
     );
 
