@@ -162,6 +162,45 @@ impl Guest {
         self.i32_arg_call("susanoo_eval", source.len() as i32)
     }
 
+    fn u32_arg_call(&mut self, name: &str, argument: u32) -> Result<(), Error> {
+        let function = self
+            .instance
+            .get_typed_func::<u32, ()>(&self.store, name)
+            .map_err(|error| Error::new(format!("export {name:?}: {error}")))?;
+        function.call(&mut self.store, argument)
+    }
+
+    /// One frame: the host's buttons, then the guest's own step.
+    fn frame(&mut self, buttons: u32) -> Result<String, Error> {
+        self.u32_arg_call("susanoo_set_buttons", buttons)?;
+        let state = self.eval("Susanoo::Frame.step")?;
+        if state != 0 {
+            return Err(Error::new(format!("step failed: state {state}")));
+        }
+        self.result()
+    }
+
+    /// The whole linear memory (a save state of the guest).
+    fn snapshot(&mut self) -> Vec<u8> {
+        self.memory.data(&self.store).to_vec()
+    }
+
+    /// Loads a memory image into this (fresh) instance, growing it if needed.
+    fn restore(&mut self, image: &[u8]) -> Result<(), Error> {
+        let page = 65536usize;
+        let needed = image.len().div_ceil(page) as u64;
+        let have = self.memory.size(&self.store);
+        if needed > have {
+            self.memory
+                .grow(&mut self.store, needed - have)
+                .map_err(|error| Error::new(format!("growing memory: {error}")))?;
+        }
+        self.memory
+            .write(&mut self.store, 0, image)
+            .map_err(|error| Error::new(format!("restoring memory: {error}")))?;
+        Ok(())
+    }
+
     /// The Asyncify state the guest's instrumentation reports (0 = normal).
     fn asyncify_state(&mut self) -> i32 {
         self.i32_call("asyncify_get_state").unwrap_or(-99)
@@ -186,9 +225,10 @@ impl Guest {
     }
 }
 
-fn script(dir: &Path, name: &str) -> Result<String, String> {
+fn script(dir: &Path, name: &str) -> Result<String, Error> {
     let path: PathBuf = dir.join(name);
-    std::fs::read_to_string(&path).map_err(|error| format!("reading {}: {error}", path.display()))
+    std::fs::read_to_string(&path)
+        .map_err(|error| Error::new(format!("reading {}: {error}", path.display())))
 }
 
 /// One check line: `FAIL` keeps going so the report names every failure.
@@ -207,8 +247,68 @@ impl Report {
     }
 }
 
+/// The buttons of each frame of the frame probe: RIGHT (6) twice, then UP (8).
+fn frame_buttons(frame: u32) -> u32 {
+    match frame {
+        2 | 3 => 1 << 6,
+        7 => 1 << 8,
+        _ => 0,
+    }
+}
+
+/// The frame probe: `control` runs 12 frames in one process, `save` writes a
+/// memory image after frame 5, `resume` loads it in this fresh process.
+fn frames(module: &Path, scripts: &Path, mode: &str, image: &Path) -> Result<(), Error> {
+    let source = script(scripts, "frame.rb")?;
+    let mut guest = Guest::new(module)?;
+    if mode != "resume" {
+        let status = guest.boot()?;
+        if status != 0 {
+            return Err(Error::new(format!("boot failed: {status}")));
+        }
+        if guest.eval(&format!("{source}\n\"ok\""))? != 0 {
+            return Err(Error::new("the frame preload failed"));
+        }
+        // `start` builds the game's fiber; the loop runs only on `step`.
+        if guest.eval("Susanoo::Frame.start; \"ok\"")? != 0 {
+            return Err(Error::new("the game fiber failed to start"));
+        }
+    } else {
+        let data = std::fs::read(image)
+            .map_err(|error| Error::new(format!("reading {}: {error}", image.display())))?;
+        guest.restore(&data)?;
+    }
+    let first = if mode == "resume" { 6 } else { 1 };
+    let last = if mode == "save" { 5 } else { 12 };
+    for frame in first..=last {
+        let record = guest.frame(frame_buttons(frame))?;
+        println!("{frame}:{record}");
+    }
+    if mode == "save" {
+        std::fs::write(image, guest.snapshot())
+            .map_err(|error| Error::new(format!("writing {}: {error}", image.display())))?;
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().collect();
+    if arguments.len() == 5 {
+        let mode = arguments[3].as_str();
+        let image = PathBuf::from(&arguments[4]);
+        return match frames(
+            Path::new(&arguments[1]),
+            Path::new(&arguments[2]),
+            mode,
+            &image,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("frames {mode}: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if arguments.len() != 3 {
         eprintln!("usage: {} <guest.wasm> <scripts-dir>", arguments[0]);
         return ExitCode::FAILURE;

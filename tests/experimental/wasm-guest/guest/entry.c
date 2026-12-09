@@ -1,6 +1,7 @@
 /* CRuby owns every Asyncify entry. Its setjmp and GC stack scanner must
  * complete their unwind/rewind before the guest returns to the host. */
 #include <ruby.h>
+#include <stdio.h>
 #include <string.h>
 
 extern int rb_wasm_rt_start(int (*)(int, char **), int, char **);
@@ -50,6 +51,8 @@ static int eval_main(int argc, char **argv)
     int state = 0;
     VALUE value = rb_eval_string_protect(argv[0], &state);
     if (state) {
+        VALUE message = rb_obj_as_string(rb_errinfo());
+        fprintf(stderr, "Ruby: %s\n", StringValueCStr(message));
         rb_set_errinfo(Qnil);
         return state;
     }

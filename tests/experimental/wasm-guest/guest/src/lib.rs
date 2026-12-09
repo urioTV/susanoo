@@ -41,6 +41,10 @@ use magnus::Ruby;
 use susanoo_ruby::bitmap::{Reply, Request};
 use susanoo_ruby::engine::{self, EngineRuby};
 use susanoo_ruby::scene_records::{self as scene, SceneEnvironment};
+mod tables;
+
+use tables as devices;
+
 use susanoo_ruby::value_records::HOST_VALUES;
 use susanoo_scene::{scene::Scene, tilemap::AtlasOp};
 
@@ -105,6 +109,7 @@ fn define_classes() -> Result<(), String> {
     susanoo_ruby::viewport::install(&scene::HOST_VIEWPORTS);
     susanoo_ruby::window::install(&scene::HOST_WINDOWS);
     susanoo_ruby::tilemap::install(&scene::HOST_TILEMAPS);
+    devices::install();
     susanoo_ruby::values::install(&HOST_VALUES);
     engine::install(&ENGINE);
     // SAFETY: the VM is up and this is the thread that owns it.
@@ -113,7 +118,15 @@ fn define_classes() -> Result<(), String> {
     susanoo_ruby::define_values(&ruby).map_err(|error| error.to_string())?;
     susanoo_ruby::etc::define(&ruby).map_err(|error| error.to_string())?;
     susanoo_ruby::table::define(&ruby).map_err(|error| error.to_string())?;
-    susanoo_ruby::scene::define(&ruby).map_err(|error| error.to_string())
+    susanoo_ruby::scene::define(&ruby).map_err(|error| error.to_string())?;
+    susanoo_ruby::graphics::define(&ruby).map_err(|error| error.to_string())?;
+    susanoo_ruby::input::define(&ruby).map_err(|error| error.to_string())
+}
+
+/// The held buttons of the next frame (the probe drives `Input` per frame).
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_set_buttons(bits: u32) {
+    devices::set_buttons(bits);
 }
 
 #[unsafe(no_mangle)]

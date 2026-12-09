@@ -119,7 +119,7 @@ LINK_FLAGS=(
 # would drop an unreferenced `#[no_mangle]` function, and the host would be
 # left without the symbol.
 for symbol in susanoo_boot susanoo_register susanoo_scratch_ptr susanoo_scratch_capacity \
-  susanoo_result_ptr susanoo_result_len susanoo_eval; do
+  susanoo_result_ptr susanoo_result_len susanoo_eval susanoo_set_buttons; do
   LINK_FLAGS+=("-Wl,--export=$symbol")
 done
 export CARGO_TARGET_DIR="$GUEST_ROOT/target"
@@ -167,5 +167,19 @@ say "building the host"
 CARGO_TARGET_DIR="$GUEST_ROOT/target-host" cargo build --release \
   --manifest-path "$HERE/host/Cargo.toml" 1>&2
 
-[ "$QUICK" = 1 ] && exec "$GUEST_ROOT/target-host/release/host" "$ASYNCIFIED" "$HERE/scripts"
-"$GUEST_ROOT/target-host/release/host" "$ASYNCIFIED" "$HERE/scripts"
+HOST_BIN="$GUEST_ROOT/target-host/release/host"
+export SPIKE_FRAMES="$OUT/frames"
+mkdir -p "$SPIKE_FRAMES"
+"$HOST_BIN" "$ASYNCIFIED" "$HERE/scripts"
+say "the frame probe: 12 frames in one process, then 5 + 7 across a memory image"
+"$HOST_BIN" "$ASYNCIFIED" "$HERE/scripts" control "$SPIKE_FRAMES/unused" >"$SPIKE_FRAMES/control.out" 2>"$SPIKE_FRAMES/control.log"
+"$HOST_BIN" "$ASYNCIFIED" "$HERE/scripts" save "$SPIKE_FRAMES/frames-a.mem" >"$SPIKE_FRAMES/save.out" 2>"$SPIKE_FRAMES/save.log"
+"$HOST_BIN" "$ASYNCIFIED" "$HERE/scripts" resume "$SPIKE_FRAMES/frames-a.mem" >"$SPIKE_FRAMES/resume.out" 2>"$SPIKE_FRAMES/resume.log"
+cat "$SPIKE_FRAMES/save.out" "$SPIKE_FRAMES/resume.out" >"$SPIKE_FRAMES/chain.out"
+cat "$SPIKE_FRAMES/control.out"
+if diff -u "$SPIKE_FRAMES/control.out" "$SPIKE_FRAMES/chain.out"; then
+  say "PASS: the restored frames are byte-identical to the control"
+else
+  say "FAIL: the restored frames differ from the control"
+  exit 1
+fi
