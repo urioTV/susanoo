@@ -9,4 +9,40 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libsusanoo_libretro.so");
+    if std::env::var_os("CARGO_FEATURE_WASM_RUNTIME").is_some() {
+        wasm_bundle();
+    }
+}
+
+/// These files are build inputs, not frontend configuration. In particular a
+/// Wasmtime AOT artifact contains native code and must never come from a game
+/// or a writable frontend directory at runtime.
+fn wasm_bundle() {
+    use std::{env, fs, path::PathBuf};
+
+    let inputs = ["SUSANOO_GUEST_AOT", "SUSANOO_GUEST_STDLIB"];
+    for input in inputs {
+        println!("cargo:rerun-if-env-changed={input}");
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo OUT_DIR"));
+    let [aot, lib] = inputs.map(env::var_os);
+    assert_eq!(
+        aot.is_some(),
+        lib.is_some(),
+        "set both WASM bundle inputs or neither"
+    );
+    for (input, path) in inputs.into_iter().zip([aot, lib]) {
+        let destination = out.join(input);
+        if let Some(path) = path {
+            let path = PathBuf::from(path)
+                .canonicalize()
+                .expect("WASM bundle input");
+            println!("cargo:rerun-if-changed={}", path.display());
+            fs::copy(path, destination).expect("stage WASM bundle input");
+        } else {
+            // Feature-only Clippy and tests (without runtime artifacts) still
+            // use the existing native engine until the cutover.
+            fs::write(destination, []).expect("empty optional WASM bundle");
+        }
+    }
 }

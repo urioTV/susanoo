@@ -13,7 +13,7 @@ fn memory<T>(c: &mut Caller<'_, T>) -> Result<Memory> {
         .ok_or_else(|| wasmtime::Error::msg("GPU import: no guest memory"))
 }
 
-fn bytes<'a, T>(c: &'a mut Caller<'_, T>, ptr: u32, len: u32) -> Result<&'a [u8]> {
+pub(super) fn bytes<'a, T>(c: &'a mut Caller<'_, T>, ptr: u32, len: u32) -> Result<&'a [u8]> {
     let mem = memory(c)?;
     let start = ptr as usize;
     let end = start.checked_add(len as usize);
@@ -21,7 +21,7 @@ fn bytes<'a, T>(c: &'a mut Caller<'_, T>, ptr: u32, len: u32) -> Result<&'a [u8]
         .ok_or_else(|| wasmtime::Error::msg("GPU import: invalid guest buffer"))
 }
 
-fn write<T>(c: &mut Caller<'_, T>, ptr: u32, data: &[u8]) -> Result<()> {
+pub(super) fn write<T>(c: &mut Caller<'_, T>, ptr: u32, data: &[u8]) -> Result<()> {
     memory(c)?.write(c, ptr as usize, data)?;
     Ok(())
 }

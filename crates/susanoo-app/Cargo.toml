@@ -41,7 +41,8 @@ susanoo-movie = { path = "../susanoo-movie" }
 susanoo-ruby = { path = "../susanoo-ruby" }
 susanoo-scene = { path = "../susanoo-scene" }
 magnus = "0.9"
-# The companion snapshot (companion.rs): a game's Hash, as JSON for the panel.
+# The companion snapshot and the native/guest channel observation.
+serde.workspace = true
 serde_json.workspace = true
 rgss.workspace = true
 

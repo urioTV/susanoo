@@ -16,6 +16,19 @@ An Android host must keep working exactly as before: this crate is a separate
 `cdylib`, no JNI symbol or engine behaviour changed, and the APK's
 `libsusanoo.so` is built by the same `android/compose/build-apk.sh`.
 
+## Experimental WASM build
+
+`WASM_RUNTIME=1 ./crates/susanoo-libretro/build-android.sh` embeds the WASI
+engine as a Wasmtime AOT module together with the Ruby standard library. The
+build compiles the guest once, then precompiles it for each Android ABI. The
+core steps it on the libretro caller's thread; rendering, RetroPad mapping,
+callbacks and the companion mailbox remain native.
+
+The game is mounted read-only and the frontend's existing save directory is
+mounted at `/save`. The Android build still links native CRuby during the
+transition. Save-state exports still refuse snapshots; regular saves use the
+same frontend directory in both builds. The default build remains native.
+
 ## Build
 
 Host (desktop, for the tests and for a frontend on this machine):

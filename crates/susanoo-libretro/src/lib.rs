@@ -62,6 +62,8 @@ pub mod abi;
 mod data_dir;
 mod input;
 mod preload;
+#[cfg(feature = "wasm-runtime")]
+mod wasm_runtime;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -323,6 +325,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The game's folder is the one around its `Game.ini`.
 struct Core {
+    #[cfg(feature = "wasm-runtime")]
+    guest: Option<Box<wasm_runtime::Guest>>,
     gate: Arc<Gate>,
     /// The engine's thread, until it is joined.
     thread: Option<std::thread::JoinHandle<()>>,
@@ -389,17 +393,21 @@ impl Core {
         }))
         .unwrap_or(0);
         let (pressed, released) = input::changes(self.pad, mask);
-        for scancode in pressed {
+        for (scancode, pressed) in pressed
+            .into_iter()
+            .map(|k| (k, true))
+            .chain(released.into_iter().map(|k| (k, false)))
+        {
+            #[cfg(feature = "wasm-runtime")]
+            if let Some(guest) = &mut self.guest {
+                if let Err(error) = guest.game.key(scancode, pressed) {
+                    log(log_level::ERROR, &format!("WASM input: {error:#}"));
+                }
+                continue;
+            }
             susanoo::window::post_event(&susanoo::events::Event::Key {
                 scancode,
-                pressed: true,
-                repeat: false,
-            });
-        }
-        for scancode in released {
-            susanoo::window::post_event(&susanoo::events::Event::Key {
-                scancode,
-                pressed: false,
+                pressed,
                 repeat: false,
             });
         }
@@ -408,7 +416,50 @@ impl Core {
 
     /// The next picture, or `None` once the game ended without one.
     fn next_frame(&mut self) -> Option<(u32, u32)> {
+        #[cfg(feature = "wasm-runtime")]
+        if let Some(guest) = &mut self.guest {
+            if self.shutdown_sent {
+                return None;
+            }
+            match guest.game.step() {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(error) => {
+                    log(log_level::ERROR, &format!("WASM step: {error:#}"));
+                    return None;
+                }
+            }
+            let size = susanoo::render::capture_screen_rgba(&mut guest.rgba)?;
+            self.front.clear();
+            self.front.reserve(guest.rgba.len());
+            for [r, g, b, _] in guest.rgba.as_chunks::<4>().0 {
+                self.front.extend_from_slice(&[*b, *g, *r, 0]);
+            }
+            return Some(size);
+        }
         self.gate.take(&mut self.front)
+    }
+
+    fn frame_rate(&mut self) -> f64 {
+        #[cfg(feature = "wasm-runtime")]
+        if let Some(guest) = &mut self.guest {
+            return f64::from(guest.game.frame_rate().unwrap_or(self.fps as i32).max(1));
+        }
+        f64::from(susanoo::graphics_host::frame_rate().max(1))
+    }
+
+    fn mix_audio(&mut self) {
+        #[cfg(feature = "wasm-runtime")]
+        if let Some(guest) = &mut self.guest {
+            for chunk in self.mix.chunks_mut(8192 * 2) {
+                if let Err(error) = guest.game.mix(chunk) {
+                    log(log_level::ERROR, &format!("WASM audio: {error:#}"));
+                    chunk.fill(0.0);
+                }
+            }
+            return;
+        }
+        susanoo::audio::pull_stereo(&mut self.mix);
     }
 
     fn send_video(&self, (width, height): (u32, u32)) {
@@ -431,7 +482,7 @@ impl Core {
             self.send_audio_one(one);
             return;
         };
-        let frame_rate = f64::from(susanoo::graphics_host::frame_rate().max(1));
+        let frame_rate = self.frame_rate();
         self.audio_owed += self.sample_rate / frame_rate;
         let frames = self.audio_owed.floor().min(self.sample_rate) as usize;
         if frames == 0 {
@@ -439,7 +490,7 @@ impl Core {
         }
         self.audio_owed -= frames as f64;
         self.mix.resize(frames * 2, 0.0);
-        susanoo::audio::pull_stereo(&mut self.mix);
+        self.mix_audio();
         self.pcm.clear();
         self.pcm.extend(
             self.mix
@@ -452,7 +503,7 @@ impl Core {
     }
 
     fn send_audio_one(&mut self, one: AudioSample) {
-        let frame_rate = f64::from(susanoo::graphics_host::frame_rate().max(1));
+        let frame_rate = self.frame_rate();
         self.audio_owed += self.sample_rate / frame_rate;
         let frames = self.audio_owed.floor().min(self.sample_rate) as usize;
         if frames == 0 {
@@ -460,7 +511,7 @@ impl Core {
         }
         self.audio_owed -= frames as f64;
         self.mix.resize(frames * 2, 0.0);
-        susanoo::audio::pull_stereo(&mut self.mix);
+        self.mix_audio();
         for pair in self.mix.as_chunks::<2>().0 {
             let left = (pair[0].clamp(-1.0, 1.0) * 32767.0).round() as i16;
             let right = (pair[1].clamp(-1.0, 1.0) * 32767.0).round() as i16;
@@ -499,6 +550,11 @@ impl Core {
     /// Stops the game and waits for the engine's thread. Answers whether the
     /// thread finished (and so whether the core may be let go of).
     fn stop(&mut self) -> bool {
+        #[cfg(feature = "wasm-runtime")]
+        if self.guest.take().is_some() {
+            susanoo::companion::clear();
+            return true;
+        }
         self.gate.stop();
         // Nothing the pad held may stay held in the next process's game, and
         // the game is asked to end at its next frame boundary.
@@ -538,12 +594,12 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
 /// Writes the engine's host configuration into the frontend's save directory:
 /// the data directory (where the game's own saves go) and the engine settings
 /// a core needs. Answers its path.
-fn host_config(save: &Path) -> Result<PathBuf, String> {
+fn host_config(save: &Path, guest: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(save).map_err(|err| format!("{}: {err}", save.display()))?;
     let path = save.join("susanoo-libretro.json");
     let config = serde_json::json!({
         // System.data_directory and the lights-out data: the game's saves.
-        "susanooDataPath": save.to_string_lossy(),
+        "susanooDataPath": if guest { "/save".into() } else { save.to_string_lossy() },
         "vsync": false,
         "syncToRefreshrate": false,
         "fixedAspectRatio": true,
@@ -671,7 +727,22 @@ fn load(info: *const GameInfo) -> bool {
         return false;
     };
     let system = env_directory(abi::environment::GET_SYSTEM_DIRECTORY);
-    let Ok(host_conf) = host_config(&save) else {
+    #[cfg(feature = "wasm-runtime")]
+    let use_guest = wasm_runtime::available();
+    #[cfg(not(feature = "wasm-runtime"))]
+    let use_guest = false;
+    // Validate the writable capability before writing even the configuration.
+    if use_guest
+        && !matches!((game.canonicalize(), save.canonicalize()),
+        (Ok(game), Ok(save)) if !save.starts_with(&game) && !game.starts_with(&save))
+    {
+        log(
+            log_level::ERROR,
+            "retro_load_game: WASM needs an existing save directory separate from the game",
+        );
+        return false;
+    }
+    let Ok(host_conf) = host_config(&save, use_guest) else {
         log(
             log_level::ERROR,
             &format!(
@@ -681,6 +752,11 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     };
+
+    #[cfg(feature = "wasm-runtime")]
+    if use_guest {
+        return load_guest(game, &save);
+    }
 
     // The engine's own files (the path cache, save identities, settings) go
     // under the directory the host named, never under the game's folder (the
@@ -791,6 +867,8 @@ fn load(info: *const GameInfo) -> bool {
     );
 
     *core() = Some(Core {
+        #[cfg(feature = "wasm-runtime")]
+        guest: None,
         gate,
         thread: Some(thread),
         sink_installed: true,
@@ -804,6 +882,71 @@ fn load(info: *const GameInfo) -> bool {
         pad: 0,
         shutdown_sent: false,
         game,
+    });
+    true
+}
+
+#[cfg(feature = "wasm-runtime")]
+fn load_guest(path: PathBuf, save: &Path) -> bool {
+    fn boot(path: &Path, save: &Path) -> wasmtime::Result<(wasm_runtime::Guest, (u32, u32), f64)> {
+        let data = data_dir::configured().unwrap_or_else(|| save.join(".susanoo"));
+        let game = path.canonicalize()?;
+        let ancestor = data.ancestors().find_map(|p| p.canonicalize().ok());
+        if ancestor.is_none_or(|ancestor| ancestor.starts_with(&game)) {
+            return Err(wasmtime::Error::msg(
+                "WASM data directory must be outside the game",
+            ));
+        }
+        std::fs::create_dir_all(&data)?;
+        let preload = if cfg!(feature = "pokedaisy-companion") {
+            preload::source()
+        } else {
+            None
+        };
+        let mut guest = wasm_runtime::Guest::boot(path, save, &data, preload.as_deref())?;
+        let base = guest.game.size()?;
+        let fps = f64::from(guest.game.frame_rate()?.max(1));
+        Ok((guest, base, fps))
+    }
+
+    susanoo::companion::clear();
+    susanoo::frame_sink::set(Some(Box::new(|_, _, _| {})));
+    let (guest, base, fps) = match boot(&path, save) {
+        Ok(guest) => guest,
+        Err(error) => {
+            log(
+                log_level::ERROR,
+                &format!("retro_load_game: WASM boot: {error:#}"),
+            );
+            susanoo::frame_sink::set(None);
+            return false;
+        }
+    };
+    VM_USED.store(true, Ordering::SeqCst);
+    log(
+        log_level::WARN,
+        &format!(
+            "loaded {} via WASM: {}x{} at {fps} fps",
+            path.display(),
+            base.0,
+            base.1
+        ),
+    );
+    *core() = Some(Core {
+        guest: Some(Box::new(guest)),
+        gate: Arc::new(Gate::new()),
+        thread: None,
+        sink_installed: true,
+        front: Vec::new(),
+        base,
+        fps,
+        sample_rate: f64::from(SAMPLE_RATE),
+        audio_owed: 0.0,
+        mix: Vec::new(),
+        pcm: Vec::new(),
+        pad: 0,
+        shutdown_sent: false,
+        game: path,
     });
     true
 }
@@ -984,6 +1127,13 @@ pub extern "C" fn retro_run() {
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_reset() {
     guarded((), "retro_reset", || {
+        #[cfg(feature = "wasm-runtime")]
+        if let Some(guest) = core().as_mut().and_then(|state| state.guest.as_mut()) {
+            if let Err(error) = guest.game.reset() {
+                log(log_level::ERROR, &format!("WASM reset: {error:#}"));
+            }
+            return;
+        }
         if core().is_some() {
             susanoo::event_loop::request_reset();
         }
@@ -1174,7 +1324,7 @@ mod tests {
         let save =
             std::env::temp_dir().join(format!("susanoo-libretro-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&save);
-        let path = host_config(&save).unwrap();
+        let path = host_config(&save, false).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(

@@ -45,7 +45,7 @@ say() { printf '[guest] %s\n' "$*"; }
 # toolchain flake when the shell has neither.
 if ! command -v cargo >/dev/null 2>&1 || ! command -v cc >/dev/null 2>&1 \
   || ! command -v wasm-opt >/dev/null 2>&1; then
-  exec nix develop "path:$HERE/toolchain" --option builders '' --command "$0" "$@"
+  exec nix develop "path:$HERE/toolchain" --option builders '' --command "$HERE/build-guest.sh" "$@"
 fi
 
 fetch() {
@@ -128,7 +128,7 @@ LINK_FLAGS=(
   -Wl,-z,stack-size=16777216
 )
 for symbol in susanoo_guest_alloc susanoo_guest_free susanoo_guest_argument \
-  susanoo_guest_boot susanoo_guest_step susanoo_guest_key susanoo_guest_audio \
+  susanoo_guest_preload susanoo_guest_boot susanoo_guest_step susanoo_guest_key susanoo_guest_audio \
   susanoo_guest_frame_rate susanoo_guest_screen_size susanoo_guest_reset \
   susanoo_guest_status_ptr susanoo_guest_status_len; do
   LINK_FLAGS+=("-Wl,--export=$symbol")
@@ -189,3 +189,15 @@ say "instrumenting with Asyncify ($(wasm-opt --version | head -1))"
 wasm-opt --asyncify -O2 --pass-arg=asyncify-ignore-imports \
   -o "$OUT/susanoo.wasm" "$RAW" 1>&2
 say "$OUT/susanoo.wasm: $(stat -c %s "$OUT/susanoo.wasm") bytes"
+
+# Bundle only the runtime's stdlib tree (no native tools or headers). The
+# native host mounts it read-only below /usr.
+STAGING=$(mktemp -d "$OUT/stdlib.XXXXXX")
+trap 'rm -rf "$STAGING"' EXIT
+mkdir -p "$STAGING/local/lib"
+cp -r "$RUBY_PREFIX/lib/ruby" "$STAGING/local/lib/ruby"
+if [ -n "${SUSANOO_SOUNDFONT:-}" ]; then
+  mkdir -p "$STAGING/local/share/soundfonts"
+  cp "$SUSANOO_SOUNDFONT" "$STAGING/local/share/soundfonts/GeneralUser-GS.sf2"
+fi
+tar --sort=name --mtime=@0 --owner=0 --group=0 -C "$STAGING" -czf "$OUT/stdlib.tar.gz" local

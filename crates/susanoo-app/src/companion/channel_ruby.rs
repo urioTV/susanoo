@@ -68,14 +68,19 @@ fn publish(
         return Ok(false);
     };
     let observation = observation(battle_id, menu, battler, menu_id)?;
-    let stored = channel::shared().publish(
-        protocol,
-        &bytes,
-        frame,
-        observation,
-        std::time::Instant::now(),
-    );
-    Ok(stored.is_ok())
+    #[cfg(target_os = "wasi")]
+    let stored = super::guest::publish(protocol, &bytes, frame, observation);
+    #[cfg(not(target_os = "wasi"))]
+    let stored = channel::shared()
+        .publish(
+            protocol,
+            &bytes,
+            frame,
+            observation,
+            std::time::Instant::now(),
+        )
+        .is_ok();
+    Ok(stored)
 }
 
 /// `take_action(frame, battle_id, menu, battler, menu_id)`: the pick the game may
@@ -90,6 +95,9 @@ fn take_action(
 ) -> Result<Value, Error> {
     let frame = u64::try_from(frame).unwrap_or(0);
     let observation = observation(battle_id, menu, battler, menu_id)?;
+    #[cfg(target_os = "wasi")]
+    let taken = super::guest::take(frame, observation);
+    #[cfg(not(target_os = "wasi"))]
     let taken = channel::shared().take(frame, observation);
     match taken {
         Some(action) => action_hash(ruby, action).map(|hash| hash.as_value()),
@@ -104,6 +112,9 @@ fn take_action(
 /// taker, which is what lets the host queue one (`request.rs`).
 fn take_request(ruby: &Ruby) -> Result<Value, Error> {
     // The lock is released before the Array is built: no Ruby runs with it held.
+    #[cfg(target_os = "wasi")]
+    let taken = super::guest::take_request();
+    #[cfg(not(target_os = "wasi"))]
     let taken = channel::shared().take_request(std::time::Instant::now());
     let Some(pending) = taken else {
         return Ok(ruby.qnil().as_value());
@@ -127,6 +138,9 @@ fn answer_request(id: Value, code: Value) -> bool {
     ) else {
         return false;
     };
+    #[cfg(target_os = "wasi")]
+    return super::guest::answer_request(id, code);
+    #[cfg(not(target_os = "wasi"))]
     channel::shared().answer_request(id, code, std::time::Instant::now())
 }
 

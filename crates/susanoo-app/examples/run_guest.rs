@@ -8,8 +8,9 @@ use wasmtime::{Module, Result};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [command, module, output] if command == "compile" => {
-            let artifact = engine(None)?.precompile_module(&std::fs::read(module)?)?;
+        [command, module, output, target @ ..] if command == "compile" && target.len() <= 1 => {
+            let artifact = engine(target.first().map(String::as_str))?
+                .precompile_module(&std::fs::read(module)?)?;
             std::fs::write(output, artifact)?;
         }
         [module, game, data, ruby_usr, frames, capture] => {
@@ -26,15 +27,29 @@ fn main() -> Result<()> {
             let mounts = Mounts {
                 game: Path::new(game),
                 data: Path::new(data),
+                saves: None,
                 ruby_usr: Some(Path::new(ruby_usr)),
             };
-            let mut game = Game::boot(&module, mounts, &[])?;
+            let smoke = std::env::var_os("SUSANOO_GUEST_SMOKE").is_some();
+            let preload = smoke.then_some("WASM_SMOKE = true");
+            let mut game = Game::boot(&module, mounts, &[], preload)?;
             let mut pixels = Vec::new();
             let mut audio = [0.0; 1600];
             let mut count = 0;
-            let smoke = std::env::var_os("SUSANOO_GUEST_SMOKE").is_some();
+            let mut request = None;
             let mut audible = false;
             for step in 0..frames.parse::<usize>()? {
+                if smoke && step == 1 {
+                    let mut channel = susanoo::companion::channel::shared();
+                    if channel.latest().is_none() {
+                        return Err(wasmtime::Error::msg("companion did not publish"));
+                    }
+                    request = Some(channel.request(4, 17, std::time::Instant::now()).map_err(
+                        |error| {
+                            wasmtime::Error::msg(format!("companion request refused: {error:?}"))
+                        },
+                    )?);
+                }
                 if smoke && (step == 1 || step == 3) {
                     game.key(i32::from(susanoo_input::scancode::RETURN), step == 1)?;
                 }
@@ -48,6 +63,14 @@ fn main() -> Result<()> {
             let (width, height) = susanoo::render::capture_screen_rgba(&mut pixels)
                 .ok_or_else(|| wasmtime::Error::msg("game drew no picture"))?;
             if smoke {
+                let request =
+                    request.ok_or_else(|| wasmtime::Error::msg("no companion request"))?;
+                if susanoo::companion::channel::shared()
+                    .request_result(request, std::time::Instant::now())
+                    != susanoo::companion::request::Status::Answered(0)
+                {
+                    return Err(wasmtime::Error::msg("companion request was not answered"));
+                }
                 if !audible {
                     return Err(wasmtime::Error::msg("smoke test audio was silent"));
                 }
@@ -70,7 +93,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(wasmtime::Error::msg(
-                "usage: run_guest <module.wasm> <game> <data> <ruby-usr> <steps> <capture.png> or compile <module.wasm> <output.cwasm>",
+                "usage: run_guest <module.wasm> <game> <data> <ruby-usr> <steps> <capture.png> or compile <module.wasm> <output.cwasm> [target]",
             ));
         }
     }

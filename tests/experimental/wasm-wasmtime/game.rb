@@ -17,6 +17,18 @@ frames = []
 input = []
 Fiber.new do
   12.times do |index|
+    if defined?(WASM_SMOKE)
+      raise 'missing protocol' unless SusanooCompanionChannel.protocol == 1
+      raise 'publish refused' unless SusanooCompanionChannel.publish('{"party":[]}', 1, index, nil, nil, nil, nil)
+      request = SusanooCompanionChannel.take_request
+      if index == 1
+        id, code, arg = request
+        raise 'bad companion request' unless code == 4 && arg == 17
+        raise 'answer refused' unless SusanooCompanionChannel.answer_request(id, 0)
+      else
+        raise 'unexpected companion request' if request
+      end
+    end
     Input.update
     input << Input.press?(Input::C)
     sprite.x = index * 4

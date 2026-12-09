@@ -191,6 +191,10 @@ pub enum Refusal {
 /// The game's observation at one call: its battle, its menu entry, its menu and
 /// its battler. Two equal observations are the same incarnation.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_os = "wasi", feature = "wasm-host"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Observation {
     pub battle_id: Option<i64>,
     /// The game's menu entry counter; it changes on every entry into a menu.

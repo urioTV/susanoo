@@ -20,6 +20,7 @@
 #   STRIP           STRIP=0 keeps the symbols
 #   CARGO_TARGET_DIR  default android/out/target
 #   OUT             default android/out/libretro
+#   WASM_RUNTIME    1 to bundle the experimental WASI engine (default 0)
 #
 # Ruby is the engine's mkxp-z fork for the target ABI (runtime/ruby-android);
 # it is linked statically, as in the APK. The host Ruby only reads the target's
@@ -34,6 +35,7 @@ STRIP="${STRIP:-1}"
 OUT="${OUT:-$ROOT/android/out/libretro}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/android/out/target}"
 HOST_RUBY="$ROOT/runtime/ruby-host/install/bin/ruby"
+WASM_RUNTIME="${WASM_RUNTIME:-0}"
 
 say() { printf '==> %s\n' "$*"; }
 fail() {
@@ -88,8 +90,24 @@ VRETRO="$VRETRO susanoo_companion_request susanoo_companion_request_result"
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)
 
+feature_flags=()
+if [ "$WASM_RUNTIME" = 1 ]; then
+  export GUEST_ROOT="$ROOT/target/wasm-guest"
+  export GUEST_OUT="$GUEST_ROOT/out"
+  "$ROOT/crates/susanoo-guest/build-guest.sh"
+  export SUSANOO_GUEST_STDLIB="$GUEST_OUT/stdlib.tar.gz"
+  host_target="$GUEST_ROOT/target-aot"
+  (cd "$ROOT" && CARGO_TARGET_DIR="$host_target" cargo build --locked --release \
+    -p susanoo-app --example run_guest --features wasm-compiler)
+  feature_flags=(--features wasm-runtime)
+fi
+
 for abi in $ABIS; do
   triple="$(rust_triple "$abi")"
+  if [ "$WASM_RUNTIME" = 1 ]; then
+    export SUSANOO_GUEST_AOT="$GUEST_OUT/susanoo-$triple.cwasm"
+    "$host_target/release/examples/run_guest" compile "$GUEST_OUT/susanoo.wasm" "$SUSANOO_GUEST_AOT" "$triple"
+  fi
   rbconfig="$(ruby_rbconfig "$abi")"
   [ -n "$rbconfig" ] || fail "no Ruby for $abi: run 'ABI=$abi runtime/ruby-android/build.sh all'"
   target_os="$(sed -n 's/^ *CONFIG\["target_os"\] = "\([^"]*\)".*/\1/p' "$rbconfig" | head -1)"
@@ -117,7 +135,7 @@ for abi in $ABIS; do
     RUBY="$wrapper" \
     RBCONFIG_target_os="$target_os" \
     CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
-    cargo ndk -t "$abi" -P "$API" build -p susanoo-libretro "${profile_flag[@]}")
+    cargo ndk -t "$abi" -P "$API" build -p susanoo-libretro "${profile_flag[@]}" "${feature_flags[@]}")
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo_libretro.so"
   [ -f "$built" ] || fail "cargo produced no $built"

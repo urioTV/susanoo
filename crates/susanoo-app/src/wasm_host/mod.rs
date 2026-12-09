@@ -1,6 +1,7 @@
 //! Native owner of a WASI game. A game can only access the directories it is
 //! given, and the renderer is driven on the same thread that calls `step`.
 
+mod companion;
 mod gpu;
 
 use std::path::Path;
@@ -25,6 +26,7 @@ struct Host {
 pub struct Mounts<'a> {
     pub game: &'a Path,
     pub data: &'a Path,
+    pub saves: Option<&'a Path>,
     /// The pinned Ruby distribution's `usr` tree (stdlib and encodings).
     pub ruby_usr: Option<&'a Path>,
 }
@@ -48,12 +50,21 @@ pub struct Game {
     key: TypedFunc<(i32, i32), ()>,
     audio: TypedFunc<(u32, u32), ()>,
     audio_ptr: u32,
+    screen_ptr: u32,
+    size: TypedFunc<u32, ()>,
+    rate: TypedFunc<(), i32>,
+    reset: TypedFunc<(), ()>,
 }
 
 impl Game {
     /// Instantiates a compiled guest and boots its engine (not the game
     /// scripts, which start on the first step).
-    pub fn boot(module: &Module, mounts: Mounts<'_>, arguments: &[String]) -> Result<Self> {
+    pub fn boot(
+        module: &Module,
+        mounts: Mounts<'_>,
+        arguments: &[String],
+        preload: Option<&str>,
+    ) -> Result<Self> {
         let game = mounts.game.canonicalize()?;
         let data = mounts.data.canonicalize()?;
         if data.starts_with(&game) || game.starts_with(&data) {
@@ -71,8 +82,17 @@ impl Game {
             // Ruby's relocatable build cannot infer the install prefix from
             // our reactor's synthetic argv[0].
             .env("RUBYLIB", "/usr/local/lib/ruby/3.4.0")
-            .preopened_dir(game, "/game", DirPerms::READ, FilePerms::READ)?
+            .preopened_dir(&game, "/game", DirPerms::READ, FilePerms::READ)?
             .preopened_dir(data, "/data", DirPerms::all(), FilePerms::all())?;
+        if let Some(saves) = mounts.saves {
+            let saves = saves.canonicalize()?;
+            if saves.starts_with(&game) || game.starts_with(&saves) {
+                return Err(wasmtime::Error::msg(
+                    "game and save mounts must not overlap",
+                ));
+            }
+            builder.preopened_dir(saves, "/save", DirPerms::all(), FilePerms::all())?;
+        }
         if let Some(usr) = mounts.ruby_usr {
             builder.preopened_dir(usr, "/usr", DirPerms::READ, FilePerms::READ)?;
         }
@@ -85,6 +105,7 @@ impl Game {
         let mut linker = Linker::new(engine);
         preview1::add_to_linker_sync(&mut linker, |host: &mut Host| &mut host.wasi)?;
         gpu::link(&mut linker)?;
+        companion::link(&mut linker)?;
         let instance = linker.instantiate(&mut store, module)?;
         instance
             .get_typed_func::<(), ()>(&mut store, "_initialize")?
@@ -97,6 +118,18 @@ impl Game {
         let argument =
             instance.get_typed_func::<(u32, u32), ()>(&mut store, "susanoo_guest_argument")?;
         let audio_ptr = alloc.call(&mut store, (AUDIO_FRAMES * 8) as u32)?;
+        let screen_ptr = alloc.call(&mut store, 8)?;
+        if let Some(source) = preload.filter(|source| !source.is_empty()) {
+            let len = source.len().try_into()?;
+            let ptr = alloc.call(&mut store, len)?;
+            memory.write(&mut store, ptr as usize, source.as_bytes())?;
+            let preload =
+                instance.get_typed_func::<(u32, u32), i32>(&mut store, "susanoo_guest_preload")?;
+            if preload.call(&mut store, (ptr, len))? == 0 {
+                return Err(wasmtime::Error::msg("guest rejected companion preload"));
+            }
+            free.call(&mut store, (ptr, len))?;
+        }
         for arg in ["susanoo", "--mkxpz-game-folder=/game"]
             .into_iter()
             .chain(arguments.iter().map(String::as_str))
@@ -113,10 +146,14 @@ impl Game {
             step: instance.get_typed_func(&mut store, "susanoo_guest_step")?,
             key: instance.get_typed_func(&mut store, "susanoo_guest_key")?,
             audio: instance.get_typed_func(&mut store, "susanoo_guest_audio")?,
+            size: instance.get_typed_func(&mut store, "susanoo_guest_screen_size")?,
+            rate: instance.get_typed_func(&mut store, "susanoo_guest_frame_rate")?,
+            reset: instance.get_typed_func(&mut store, "susanoo_guest_reset")?,
             store,
             instance,
             memory,
             audio_ptr,
+            screen_ptr,
         };
         if boot.call(&mut game.store, ())? != 0 {
             return Err(wasmtime::Error::msg(format!(
@@ -159,6 +196,31 @@ impl Game {
             return Err(wasmtime::Error::msg(format!("guest step: {status}")));
         }
         Ok(false)
+    }
+
+    /// Game's current target dimensions, in pixels.
+    pub fn size(&mut self) -> Result<(u32, u32)> {
+        self.size.call(&mut self.store, self.screen_ptr)?;
+        let mut buf = [0; 8];
+        self.memory
+            .read(&self.store, self.screen_ptr as usize, &mut buf)?;
+        let [w, h] = buf.as_chunks::<4>().0 else {
+            unreachable!()
+        };
+        Ok((
+            i32::from_le_bytes(*w).max(1) as u32,
+            i32::from_le_bytes(*h).max(1) as u32,
+        ))
+    }
+
+    /// The frame rate the game asks the host to use.
+    pub fn frame_rate(&mut self) -> Result<i32> {
+        self.rate.call(&mut self.store, ())
+    }
+
+    /// Requests the game's normal F12-style reset.
+    pub fn reset(&mut self) -> Result<()> {
+        self.reset.call(&mut self.store, ())
     }
 
     /// Pulls interleaved stereo samples at 48 kHz.

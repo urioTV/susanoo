@@ -16,7 +16,9 @@
 //! channel it uses instead of this module's Hash: `channel.rs` and
 //! `docs/companion-channel.md`. Without the opt-in, nothing here changes.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(not(target_os = "wasi"))]
+use std::sync::OnceLock;
 
 use magnus::TryConvert;
 use magnus::rb_sys::AsRawValue;
@@ -26,6 +28,8 @@ use magnus::{RArray, RHash, RString, Ruby, Value};
 pub mod abi;
 pub mod channel;
 mod channel_ruby;
+#[cfg(target_os = "wasi")]
+mod guest;
 pub mod request;
 
 /// The script the VM evaluates once, before the game's `rgss_main` block.
@@ -62,6 +66,7 @@ static SNAPSHOT: Mutex<Option<String>> = Mutex::new(None);
 /// Bumped with every stored snapshot, so the host can skip unchanged polls.
 static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The one thing logged once when the script first publishes.
+#[cfg(not(target_os = "wasi"))]
 static ANNOUNCED: OnceLock<()> = OnceLock::new();
 
 /// Evaluates the companion script in a running VM. Called once per Reset, before
@@ -101,14 +106,22 @@ fn define_host(ruby: &Ruby) -> Result<(), magnus::Error> {
 
 /// The panel's battle answer, consumed by the call: `nil` when there is none.
 fn take_action(ruby: &Ruby) -> Result<Value, magnus::Error> {
-    let taken = ACTION
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .take();
+    #[cfg(target_os = "wasi")]
+    let taken = guest::take_panel();
+    #[cfg(not(target_os = "wasi"))]
+    let taken = take_panel_action();
     match taken {
         Some(action) => Ok(ruby.str_new(&action).as_value()),
         None => Ok(ruby.qnil().as_value()),
     }
+}
+
+#[cfg(not(target_os = "wasi"))]
+pub(crate) fn take_panel_action() -> Option<String> {
+    ACTION
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
 }
 
 /// The panel chose a battle command: `command` or `move`, with its index.
@@ -137,6 +150,15 @@ fn publish(ruby: &Ruby, hash: Value) -> Result<Value, magnus::Error> {
     else {
         return Ok(ruby.qnil().as_value());
     };
+    #[cfg(target_os = "wasi")]
+    guest::publish_panel(&json);
+    #[cfg(not(target_os = "wasi"))]
+    publish_panel_json(json);
+    Ok(ruby.qnil().as_value())
+}
+
+#[cfg(not(target_os = "wasi"))]
+pub(crate) fn publish_panel_json(json: String) {
     let mut slot = SNAPSHOT.lock().unwrap_or_else(|poison| poison.into_inner());
     *slot = Some(json.clone());
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -155,7 +177,6 @@ fn publish(ruby: &Ruby, hash: Value) -> Result<Value, magnus::Error> {
             .unwrap_or_else(|| "unparsed".to_string());
         crate::host::log(&format!("companion: first snapshot ({summary}): {json}"));
     }
-    Ok(ruby.qnil().as_value())
 }
 
 /// The snapshot with its version, or `None` before the game published one.

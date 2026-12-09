@@ -227,10 +227,25 @@ pub unsafe extern "C" fn susanoo_guest_argument(text: *const u8, len: usize) {
     ARGUMENTS.with(|arguments| arguments.borrow_mut().push(argument));
 }
 
+/// Installs the application-owned companion preload before boot.
+/// # Safety
+/// `text` names `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_preload(text: *const u8, len: usize) -> i32 {
+    // SAFETY: the caller's contract.
+    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    crate::companion::enable_pokedaisy_preload(source.to_owned());
+    1
+}
+
 /// Starts the engine and the VM, and prepares the game's fiber. 0 on success.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_guest_boot() -> c_int {
     crate::engine::install();
+    susanoo_core::settings::set_data_dir_override(Some(std::path::PathBuf::from("/data")));
     crate::audio::enable_pull(SAMPLE_RATE);
     crate::audio::install(&susanoo_core::engine::LaunchSettings::default());
     crate::graphics_host::set_frame_limit(true);
