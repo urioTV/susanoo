@@ -1,0 +1,35 @@
+# Second bounded probe of the Ruby/WASI seam (see README.md): the same pinned
+# upstream CRuby reactor and the same frame fixture as ../wasm-state, but driven
+# by a native Rust host instead of Node, so the runtime question is answered
+# without a JavaScript engine in the loop.
+#
+# Deliberately NOT a member of the root workspace: it has its own lockfile, so
+# the shared Cargo.lock stays untouched and `cargo clippy --workspace` does not
+# start compiling a WebAssembly runtime.
+[package]
+name = "susanoo-wasm-rust-host-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "native Rust host for the pinned Ruby/WASI reactor and the RGSS frame-yield fixture (probe)"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "host"
+path = "src/main.rs"
+
+[dependencies]
+# The WebAssembly runtime. An interpreter with no JIT, so it needs no
+# executable page mapping on Android; MIT/Apache-2.0.
+wasmi = "2.0.5"
+# WASI preview 1 for wasmi (wasi-common + wiggle + cap-std, Apache-2.0 WITH
+# LLVM-exception). The probe writes no WASI shim of its own.
+wasmi_wasi = "2.0.5"
+# `WasiFile` is a wiggle trait; the stdout capture implements it directly.
+wiggle = { version = "36", default-features = false }
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[workspace]
