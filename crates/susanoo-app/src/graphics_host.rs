@@ -169,16 +169,13 @@ pub fn screen_size() -> [i32; 2] {
         .sc_res_lores
 }
 
-/// Turns the frame clock's own pacing off (or back on, with `false`): a host
-/// that paces the frames itself — the libretro core, whose frontend calls one
-/// `retro_run` per frame — must not have the engine sleep on top of it. The
-/// frame count, the delay's accounting and the game clock are unaffected; only
-/// the sleep and the frame skipping it drives are.
-pub fn set_frame_limit(disabled: bool) {
+/// Hands pacing to the host, or returns to the engine's configured pacing.
+/// The host must not compete with the engine's sleeps or late-frame skipping.
+pub fn set_external_pacing(enabled: bool) {
     let mut graphics = STATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    graphics.limiter.disabled = disabled;
+    graphics.set_external_pacing(enabled);
 }
 thread_local! {
     static ERROR: std::cell::RefCell<CString> =
@@ -335,6 +332,8 @@ struct Graphics {
     avg: VecDeque<f64>,
     last_avg: f64,
     limiter: Limiter,
+    // Host policy, independent of the limiter rebuilt by CREATE and edited by APPLY_SPEED.
+    external_pacing: bool,
     applied_speed: f32,
     /// Presentations fast-forward has skipped in a row (`SKIP_FLOOR`).
     skipped: u32,
@@ -375,6 +374,7 @@ impl Default for Graphics {
             avg: VecDeque::new(),
             last_avg: 0.0,
             limiter: Limiter::new(DEF_FRAMERATE),
+            external_pacing: false,
             applied_speed: 1.0,
             skipped: 0,
             sync_to_refresh: false,
@@ -499,6 +499,11 @@ impl Graphics {
 
     fn scale(&self) -> f64 {
         (self.win_size[1] as f64 / self.backing_scale) / self.sc_res[1] as f64
+    }
+
+    fn set_external_pacing(&mut self, enabled: bool) {
+        self.external_pacing = enabled;
+        self.limiter.reset_adjust();
     }
 
     fn execute(&mut self, r: &Request, out: &mut Reply) -> Result<(), String> {
@@ -659,10 +664,15 @@ impl Graphics {
                     }
                 }
             }
-            op::DELAY => self.limiter.delay(),
+            op::DELAY => {
+                if !self.external_pacing {
+                    self.limiter.delay();
+                }
+            }
             op::FRAME_DONE => self.frame_count += 1,
             op::FRAME_SKIP_REQUIRED => {
-                out.values[0] = self.limiter.frame_skip_required() as i32 as f64
+                out.values[0] =
+                    (!self.external_pacing && self.limiter.frame_skip_required()) as i32 as f64;
             }
             op::RESET_ADJUST => self.limiter.reset_adjust(),
             op::WINDOW_RESIZED => {
@@ -873,6 +883,35 @@ mod tests {
         ];
         g.execute(&r, &mut Reply::default()).unwrap();
         g
+    }
+
+    #[test]
+    fn external_pacing_survives_graphics_creation_and_speed_changes() {
+        let mut g = Graphics::default();
+        g.set_external_pacing(true); // The WASI reactor sets this before engine boot.
+        let mut create = request(op::CREATE);
+        create.a = 40;
+        create.values[0] = 640.0;
+        create.values[1] = 480.0;
+        let mut out = Reply::default();
+        g.execute(&create, &mut out).unwrap();
+        let mut speed = request(op::APPLY_SPEED);
+        speed.values[0] = 2.0;
+        g.execute(&speed, &mut out).unwrap();
+        assert!(!g.limiter.disabled); // Internal settings may still enable their limiter.
+        g.limiter.reset = false;
+        g.limiter.ideal_diff = 2 * g.limiter.tpf;
+        let last = g.limiter.last;
+        g.execute(&request(op::DELAY), &mut out).unwrap();
+        assert_eq!(g.limiter.last, last);
+        g.execute(&request(op::FRAME_SKIP_REQUIRED), &mut out)
+            .unwrap();
+        assert_eq!(out.values[0], 0.0);
+        g.set_external_pacing(false);
+        g.limiter.reset = false;
+        g.execute(&request(op::FRAME_SKIP_REQUIRED), &mut out)
+            .unwrap();
+        assert_eq!(out.values[0], 1.0);
     }
 
     /// The screen a viewport's effects cover is the low-resolution one the

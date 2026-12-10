@@ -300,7 +300,7 @@ pub extern "C" fn susanoo_guest_boot() -> c_int {
     susanoo_core::settings::set_data_dir_override(Some(std::path::PathBuf::from("/data")));
     crate::audio::enable_pull(SAMPLE_RATE);
     crate::audio::install(&susanoo_core::engine::LaunchSettings::default());
-    crate::graphics_host::set_frame_limit(true);
+    crate::graphics_host::set_external_pacing(true);
     // SAFETY: the reactor's constructors ran; `boot_main` runs inside the loop.
     unsafe { rb_wasm_rt_start(boot_main, 0, std::ptr::null_mut()) }
 }
