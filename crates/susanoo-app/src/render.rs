@@ -435,7 +435,15 @@ pub fn max_texture() -> i32 {
     // the game's scripts read `Bitmap.max_size` while loading and kept the
     // 1024 px guess (Infinite Fusion's tileset wrapper refuses its maps then).
     // Open the offscreen device now: it is the one the first frame opens.
-    if matches!(*state, State::Idle) && crate::frame_sink::installed() && !probed_waiting() {
+    //
+    // A standalone host of a WASI guest has the same start-up shape and the same
+    // need for the real limit. While a surface attach is probing a device,
+    // `shadow` refuses to open one of its own (see there), so this answers the
+    // guess for the moment the probe runs and the real limit once it lands.
+    if matches!(*state, State::Idle)
+        && (crate::frame_sink::installed() || guest_host())
+        && !probed_waiting()
+    {
         let _ = shadow(&mut state);
     }
     state.texture_limit(&PROBED)
@@ -477,6 +485,122 @@ pub fn present() -> bool {
         return presented;
     }
     false
+}
+
+/* ---- a standalone host's picture of a WASI guest ----------------------- */
+
+/// Whether the pictures in this process are a WASI guest's (`wasm_host`), not a
+/// native engine's: the guest's frame boundary is the only presentation the
+/// renderer gets, and a standalone host may ask for the last one to be shown
+/// again ([`repaint_guest_frame`]).
+static GUEST_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks the renderer as a WASI guest's host. `wasm_host::gpu::link` does this
+/// when a host installs the guest's GPU imports, which is where the renderer is
+/// taken over; the native engine's Android path never sets it.
+pub(crate) fn mark_guest_host() {
+    GUEST_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the pictures in this process come from a WASI guest.
+pub fn guest_host() -> bool {
+    GUEST_HOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The guest finished a frame and asks to show it: `susanoo_gpu::frame_present`
+/// on a standalone host.
+///
+/// The picture goes from the renderer's own device to the platform surface, in
+/// the same present the native engine uses (`present`); nothing is read back
+/// into CPU memory. A host with no platform surface — the libretro core, the
+/// developer `run_guest` tool — gets `false`: it pulls the picture from the
+/// frame sink instead (`capture_screen_rgba`), exactly as before.
+pub fn present_guest_frame() -> bool {
+    present()
+}
+
+/// The platform target the last picture reached. A repaint is due when the
+/// attached target is not this one: a new surface, or a new size on the same
+/// generation (a rotation).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SurfaceShown {
+    generation: u64,
+    size: (u32, u32),
+}
+
+/// Whether the picture has to be put on `target` again: there is a composed
+/// picture and the target is not the one that already carries it.
+fn repaint_due(shown: Option<SurfaceShown>, target: SurfaceShown, composed: bool) -> bool {
+    composed && shown != Some(target)
+}
+
+/// The decision [`surface_renewed`] and [`repaint_guest_frame`] share, against
+/// the live attachment.
+#[cfg(target_os = "android")]
+fn presentation_due(shadow: &Shadow) -> bool {
+    let Some(target) = present_source() else {
+        return false;
+    };
+    repaint_due(
+        shadow.shown,
+        SurfaceShown {
+            generation: target.generation,
+            size: target.size,
+        },
+        shadow.target.is_some(),
+    )
+}
+
+/// No platform surface exists off Android, so the picture is never renewed.
+#[cfg(not(target_os = "android"))]
+fn presentation_due(_shadow: &Shadow) -> bool {
+    false
+}
+
+/// Whether the platform surface the guest presents into was replaced or
+/// resized since the last picture reached it (`surfaceCreated` after
+/// `surfaceDestroyed`, or a rotation): the host should show the last picture
+/// again with [`repaint_guest_frame`]. False when nothing has been composed
+/// yet, so a host can poll this without a picture at all.
+///
+/// This is a cheap question — it takes the renderer's and the surface's locks
+/// but does no GPU work — and a host may ask it at its own pace.
+pub fn surface_renewed() -> bool {
+    let state = state();
+    match &*state {
+        State::Open(shadow) => presentation_due(shadow),
+        _ => false,
+    }
+}
+
+/// Shows the picture the guest last composed on the platform surface again,
+/// after the surface came back or changed size ([`surface_renewed`]).
+///
+/// The host calls this; the guest is not involved and is not stepped. It is
+/// idempotent: nothing happens when no picture was composed, when there is no
+/// native surface, or when that surface already carries the picture, so at most
+/// one picture is presented per surface change. The picture travels from the
+/// renderer's device to the surface — no CPU readback.
+///
+/// A host that runs a native engine instead of a guest is not affected: this
+/// answers `false` there, because the native engine's own frame cycle presents
+/// the next picture and would only be doubled.
+pub fn repaint_guest_frame() -> bool {
+    if !guest_host() {
+        return false;
+    }
+    let mut state = state();
+    let State::Open(shadow) = &mut *state else {
+        return false;
+    };
+    if !presentation_due(shadow) {
+        return false;
+    }
+    let presented = shadow.present_picture(true);
+    if presented {
+        GAME_PRESENTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    presented
 }
 
 /// The picture the engine just composed, as RGBA rows top first, into `out`
@@ -521,6 +645,10 @@ struct Shadow {
     surface: Option<susanoo_render::WindowSurface>,
     /// The target `surface` belongs to, when one exists.
     surface_key: Option<SurfaceKey>,
+    /// The target the last picture reached, once one did: a surface that is not
+    /// this one (or the same generation at a new size) is missing the picture
+    /// and gets it again from [`repaint_guest_frame`].
+    shown: Option<SurfaceShown>,
     /// A target whose swapchain could not be made: not retried until the
     /// target changes, so a refusal is one log line and not one per frame.
     surface_failed: Option<SurfaceKey>,
@@ -587,6 +715,16 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// The open shadow, opening the device on first use.
 fn shadow(state: &mut State) -> Option<&mut Shadow> {
     if matches!(state, State::Idle) {
+        // A surface attach is probing a device for a window it has claimed: that
+        // device is the one proved to present there (Vulkan first, OpenGL ES
+        // when Vulkan cannot), so no second one may be opened meanwhile. The
+        // call is skipped rather than waited on — the probe is another thread
+        // and may take a while on a cold driver — and the next frame after it
+        // lands uses its device. A probe that fails leaves no claim and the
+        // next frame opens the offscreen device as before.
+        if crate::main_surface::attaching() {
+            return None;
+        }
         // The device the start-up probe opened comes first: it already proved
         // it can present on this window, and reusing it means a start-up
         // opens exactly one device and drops none. Without a probe (a
@@ -621,6 +759,7 @@ fn shadow(state: &mut State) -> Option<&mut Shadow> {
                 State::Open(Box::new(Shadow {
                     surface: None,
                     surface_key: None,
+                    shown: None,
                     surface_failed: None,
                     #[cfg(target_os = "android")]
                     native: None,
@@ -2055,6 +2194,8 @@ impl Shadow {
         self.surface = None;
         self.surface_failed = None;
         self.surface_key = None;
+        // The picture on the old target went with it.
+        self.shown = None;
         // Explicitly after the swapchain: a wgpu surface must never outlive the
         // `ANativeWindow` it presents into.
         self.native = None;
@@ -2148,6 +2289,10 @@ impl Shadow {
             return false;
         }
         self.gpu.queue.present(frame);
+        self.shown = Some(SurfaceShown {
+            generation: target.generation,
+            size: (width, height),
+        });
         true
     }
 
@@ -2661,5 +2806,51 @@ mod tests {
         assert_eq!(blend_mode(1), BlendMode::Normal);
         assert_eq!(blend_mode(2), BlendMode::Addition);
         assert_eq!(blend_mode(3), BlendMode::Substraction);
+    }
+
+    #[test]
+    fn a_repaint_is_due_only_for_a_target_that_lost_the_picture() {
+        let shown = SurfaceShown {
+            generation: 3,
+            size: (1080, 2404),
+        };
+        assert!(
+            !repaint_due(Some(shown), shown, true),
+            "the target that showed the picture carries it"
+        );
+        assert!(
+            !repaint_due(Some(shown), shown, false),
+            "nothing was composed to show"
+        );
+        assert!(
+            repaint_due(None, shown, true),
+            "a surface that never showed it"
+        );
+        let rotated = SurfaceShown {
+            generation: 3,
+            size: (2404, 1080),
+        };
+        assert!(
+            repaint_due(Some(shown), rotated, true),
+            "a resize on the same generation"
+        );
+        let recreated = SurfaceShown {
+            generation: 4,
+            size: (1080, 2404),
+        };
+        assert!(
+            repaint_due(Some(shown), recreated, true),
+            "a new surface with the old size"
+        );
+    }
+
+    #[test]
+    fn a_guest_without_a_surface_presents_nothing_and_reads_nothing_back() {
+        // There is no attached platform surface in a unit test (and off Android
+        // none exists at all): the guest's present and the repaint answer
+        // false, and no picture is pulled out of the renderer on the way.
+        assert!(!present_guest_frame());
+        assert!(!repaint_guest_frame());
+        assert!(!surface_renewed());
     }
 }

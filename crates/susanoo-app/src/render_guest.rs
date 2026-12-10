@@ -82,8 +82,11 @@ pub fn scene_atlas(ops: &[AtlasOp]) {
     unsafe { atlas(encoded.as_ptr(), encoded.len()) }
 }
 
-/// Presents the frame the sequencer composed. Always `true` once the host
-/// drew it; a failed draw is the host's to log.
+/// Presents the frame the sequencer composed. `true` only when the picture
+/// reached the host's display: a host that pulls frames itself (the libretro
+/// core, the developer `run_guest` tool) has no platform surface, answers
+/// `false`, and takes the picture from its own readback after the step. Either
+/// way this side draws nothing itself.
 pub fn present() -> bool {
     // SAFETY: no arguments.
     unsafe { frame_present() != 0 }

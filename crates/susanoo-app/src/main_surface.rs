@@ -532,6 +532,16 @@ pub fn attached() -> bool {
     slots().current().is_some()
 }
 
+/// Whether a surface attach is probing a device right now: a generation is
+/// claimed and its device is being opened, so no device of the window exists
+/// yet. A renderer must not open one of its own meanwhile — the probe's device
+/// is the one proved to present on this window — and a texture limit asked for
+/// now is a guess until the probe lands.
+#[cfg(target_os = "android")]
+pub fn attaching() -> bool {
+    slots().pending.is_some()
+}
+
 /* ---- the desktop: there is no such target ------------------------------ */
 
 /// The desktop has no native game surface: a headless run presents nothing.
@@ -559,6 +569,12 @@ pub fn generation() -> u64 {
 /// The desktop has no native game surface.
 #[cfg(not(target_os = "android"))]
 pub fn attached() -> bool {
+    false
+}
+
+/// The desktop has no native game surface, so no attach is ever probing one.
+#[cfg(not(target_os = "android"))]
+pub fn attaching() -> bool {
     false
 }
 

@@ -219,6 +219,53 @@ same drawable size the engine reads for its frame and mouse mapping), and the
 first-frame gate is unchanged: `present()` returns `false` until the engine
 has composed a picture.
 
+### A WASI guest's picture
+
+A game that runs as a WASI reactor (`crates/susanoo-guest`, `wasm_host`) has no
+engine thread of its own: its frame boundary is `susanoo_gpu::frame_present`,
+and the host that steps it presents the picture. On the standalone Android
+application that is the same surface and the same present the native engine
+uses — `render::present_guest_frame` (the import's implementation) goes through
+`main_surface`'s attachment to the swapchain and puts the game screen on the
+`ANativeWindow`; the pixels never go through the CPU. A host without a platform
+surface (the libretro core, `examples/run_guest.rs`) still gets `false` from the
+import and pulls the picture itself (`frame_sink.rs`, `capture_screen_rgba`),
+which is the offscreen path and is unchanged.
+
+Two rules make the guest's surface safe across a pause, a rotation and a
+reattach:
+
+- **The probe comes before the guest's device.** While a `main_surface` attach
+  is probing a backend for a claimed generation, `render` opens no device of
+  its own: the frame that needs one is skipped, and the first frame after the
+  probe lands uses the device that was proved to present on this window
+  (Vulkan, or OpenGL ES when Vulkan cannot). A guest host must attach the
+  surface before it boots the guest (the JNI engine path already waits for an
+  attach in flight for exactly this reason). If no probe is waiting at all, the
+  guest's `Bitmap.max_size` question still opens the offscreen device — as the
+  libretro core does — so a game loads with the device's real texture limit
+  instead of the 1024 px guess.
+- **A surface that came back gets the last picture.** `render::surface_renewed`
+  answers whether the attached target (its generation or its size) is not the
+  one the last picture reached, and `render::repaint_guest_frame` presents the
+  last composed picture there again — host-driven, without stepping the guest
+  and without a readback. It is idempotent: one present per surface change, and
+  nothing before a picture exists. Both are in `wasm_host::gpu` for the backends
+  that use them (`repaint`, `surface_renewed`). A native engine run is not
+  affected: the next frame of its own cycle presents the picture.
+
+So a standalone host's loop presents nothing itself except after a surface
+change — the step's own `frame_present` already put the frame on the screen:
+
+```rust
+while game.step()? {
+    game.mix(&mut audio)?;
+    if susanoo::render::surface_renewed() {
+        susanoo::render::repaint_guest_frame();
+    }
+}
+```
+
 ### Ambilight in the bars (optional)
 
 The black around a fitted picture can carry a soft light in the game's own
