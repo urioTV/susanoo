@@ -7,31 +7,26 @@
 //! (`window::post`/`post_event`) — the queue the native loop reads. This module
 //! is the guest's reader of that same queue: [`window::application_event`]
 //! turns a queued event back into the engine's `Event`, and [`action`] says what
-//! the loop does with it. Stop, pause and resume therefore work with no change
-//! to the JNI session, and keyboard and pad keys reach the game.
+//! the loop does with it.
 //!
-//! # What the guest takes today
+//! # What the guest takes
 //!
-//! A key, and only a key: `wasm_host::Game::key` (`susanoo_guest_key`) is the
-//! guest's one ingress. Its repeat flag and the engine's modifier mask are
-//! dropped with it, so a guest has no Alt+Enter, no F12 and no typed character.
+//! * a key, a text, a touch, a pad button or axis, a pad appearing or leaving,
+//!   Back, focus, a resize: one event, through the guest's versioned event
+//!   ingress (`Game::event` → `susanoo_guest_event_v1`). A key keeps what only
+//!   the platform knows: its repeat flag and the engine's modifier mask
+//!   (`MkxpzEvent::c`), which the native path hands the engine the same way.
+//! * a key on a guest module built before that export existed: `Game::key`
+//!   (`susanoo_guest_key`), the older, key-only ingress.
 //!
-//! Everything else is [`Action::Deferred`]: it is counted and logged once per
-//! kind, never guessed at. The remaining integration is exactly this:
+//! # What the loop takes for itself
 //!
-//! 1. `crates/susanoo-guest/build-guest.sh` lists the module's exports
-//!    explicitly: `susanoo_guest_event_v1` must be added to it.
-//! 2. `crates/susanoo-app/src/wasm_host/mod.rs` must resolve the export in
-//!    `Game::boot` (`get_typed_func::<(u32, u32), i32>("susanoo_guest_event_v1")`)
-//!    and expose it as one method that copies the message into the guest and
-//!    calls it — the event change's own API, beside `Game::key`.
-//! 3. [`deliver`]'s deferred arm then encodes the event with the versioned
-//!    codec (`crate::events::codec::encode`, version 1) and calls that method;
-//!    [`Action::Deferred`] and [`Deferred`] disappear.
-//!
-//! Nothing in this module posts to the guest's queue by hand: the guest's
-//! window state is its own, and a native event only ever reaches it through an
-//! export.
+//! Stop, the app's background and the app's return are not the guest's events
+//! here: [`Action::Quit`] ends the run and [`Action::Halt`] parks the loop, so
+//! no script runs and the frame clock is not the game's. The guest would refuse
+//! a `Background(true)` anyway (its engine's halt would wait on the very thread
+//! that has to acknowledge it), so the host's own lifecycle decision is where
+//! it belongs.
 
 use crate::events::Event;
 use crate::window::{self, MkxpzEvent};
@@ -42,7 +37,7 @@ use crate::window::{self, MkxpzEvent};
 const KEY_COUNT: i32 = susanoo_core::key_latch::KEY_COUNT as i32;
 
 /// One thing the loop must do with an event the host queued.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
     /// Nothing for the guest: a wake-up, or an event it could not translate.
     Nothing,
@@ -51,34 +46,9 @@ pub(super) enum Action {
     /// The app went into (`true`) or came back from (`false`) the background.
     /// The loop parks the guest; it is not an event the guest takes.
     Halt(bool),
-    /// One key edge, which the guest takes today.
-    Key { scancode: i32, pressed: bool },
-    /// A real event the guest's one ingress cannot carry yet.
-    Deferred(Kind),
-}
-
-/// The kinds of event [`Action::Deferred`] reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    Text,
-    Touch,
-    Pad,
-    Back,
-    Focus,
-    Resized,
-}
-
-impl Kind {
-    fn describe(self) -> &'static str {
-        match self {
-            Self::Text => "a text event (the soft keyboard)",
-            Self::Touch => "a touch",
-            Self::Pad => "a pad event (buttons, axes, a device appearing)",
-            Self::Back => "the Back event",
-            Self::Focus => "a focus change",
-            Self::Resized => "a resize",
-        }
-    }
+    /// One native event for the guest, with the modifier mask the platform
+    /// sent (nonzero for a key only).
+    Deliver(Event, u32),
 }
 
 /// What the loop does with one queued event.
@@ -91,57 +61,19 @@ pub(super) fn action(event: &MkxpzEvent) -> Action {
             None => Action::Nothing,
             Some(Event::Quit) => Action::Quit,
             Some(Event::Background(into)) => Action::Halt(into),
-            Some(Event::Key {
-                scancode, pressed, ..
-            }) => key(scancode, pressed),
-            Some(Event::Text(_)) => Action::Deferred(Kind::Text),
-            Some(Event::Touch { .. }) => Action::Deferred(Kind::Touch),
-            Some(Event::Focus(_)) => Action::Deferred(Kind::Focus),
-            Some(Event::Resized { .. }) => Action::Deferred(Kind::Resized),
-            Some(
-                Event::PadButton { .. }
-                | Event::PadAxis { .. }
-                | Event::PadAdded { .. }
-                | Event::PadRemoved,
-            ) => Action::Deferred(Kind::Pad),
-            Some(Event::Back) => Action::Deferred(Kind::Back),
+            Some(key @ Event::Key { scancode, .. }) => {
+                // A key the latch has no slot for is dropped here: the codec
+                // would refuse it anyway, and a key nobody can play must not
+                // become an error line.
+                if !(1..KEY_COUNT).contains(&scancode) {
+                    return Action::Nothing;
+                }
+                // `c` is the engine's `MKXPZ_MOD_*` mask (`engine_jni::post_key`
+                // put it there); the events without a key carry none.
+                Action::Deliver(key, event.c.max(0) as u32)
+            }
+            Some(other) => Action::Deliver(other, 0),
         },
-    }
-}
-
-/// A key edge the guest's key latch has a slot for.
-fn key(scancode: i32, pressed: bool) -> Action {
-    if !(1..KEY_COUNT).contains(&scancode) {
-        return Action::Nothing;
-    }
-    Action::Key { scancode, pressed }
-}
-
-/// The events the guest could not take, counted, with one log line per kind: a
-/// standing gap must say so once, not once per finger.
-#[derive(Default)]
-pub(super) struct Deferred {
-    kinds: Vec<Kind>,
-    events: u64,
-}
-
-impl Deferred {
-    /// Counts one event and says once what it waits for.
-    pub(super) fn note(&mut self, kind: Kind) {
-        self.events += 1;
-        if self.kinds.contains(&kind) {
-            return;
-        }
-        self.kinds.push(kind);
-        crate::host::log(&format!(
-            "wasm: {} waits for the guest's event ingress (see engine_jni/wasm/input.rs)",
-            kind.describe()
-        ));
-    }
-
-    /// How many events the guest did not take.
-    pub(super) fn events(&self) -> u64 {
-        self.events
     }
 }
 
@@ -159,68 +91,73 @@ mod tests {
         window::wait_event(0).expect("the event was queued")
     }
 
+    /// A key as `engine_jni::post_key` queues it, with its modifiers.
+    fn key(scancode: i32, pressed: bool, repeat: bool, modifiers: i32) -> MkxpzEvent {
+        let mut event = MkxpzEvent::with(if pressed {
+            window::KEY_DOWN
+        } else {
+            window::KEY_UP
+        });
+        event.a = scancode;
+        event.c = modifiers;
+        event.d = i32::from(repeat);
+        event
+    }
+
     #[test]
-    fn a_key_is_the_one_event_the_guest_takes() {
+    fn a_key_carries_its_repeat_and_modifiers_to_the_guest() {
         assert_eq!(
-            action(&queued(&Event::Key {
-                scancode: 4,
-                pressed: true,
-                repeat: false,
-            })),
-            Action::Key {
-                scancode: 4,
-                pressed: true
-            }
+            action(&key(4, true, false, 0)),
+            Action::Deliver(
+                Event::Key {
+                    scancode: 4,
+                    pressed: true,
+                    repeat: false
+                },
+                0
+            )
         );
-        // A repeat is a press the guest's key latch already understands; its
-        // own repeat flag has no ingress yet (see the module docs).
+        // The native path's Alt+Enter: the modifier mask travels separately.
+        let modifiers = (window::MOD_LSHIFT | window::MOD_LALT) as u32;
         assert_eq!(
-            action(&queued(&Event::Key {
-                scancode: 4,
-                pressed: true,
-                repeat: true,
-            })),
-            Action::Key {
-                scancode: 4,
-                pressed: true
-            }
+            action(&key(4, true, true, modifiers as i32)),
+            Action::Deliver(
+                Event::Key {
+                    scancode: 4,
+                    pressed: true,
+                    repeat: true
+                },
+                modifiers
+            )
         );
         assert_eq!(
-            action(&queued(&Event::Key {
-                scancode: 4,
-                pressed: false,
-                repeat: false,
-            })),
-            Action::Key {
-                scancode: 4,
-                pressed: false
-            }
+            action(&key(4, false, false, 0)),
+            Action::Deliver(
+                Event::Key {
+                    scancode: 4,
+                    pressed: false,
+                    repeat: false
+                },
+                0
+            )
         );
     }
 
     #[test]
     fn a_key_with_no_slot_in_the_latch_is_not_guessed_at() {
         for scancode in [0, -1, KEY_COUNT, KEY_COUNT + 1, i32::MAX] {
-            assert_eq!(
-                action(&queued(&Event::Key {
-                    scancode,
-                    pressed: true,
-                    repeat: false,
-                })),
-                Action::Nothing,
-                "scancode {scancode}"
-            );
+            assert_eq!(action(&key(scancode, true, false, 0)), Action::Nothing);
         }
         assert_eq!(
-            action(&queued(&Event::Key {
-                scancode: KEY_COUNT - 1,
-                pressed: true,
-                repeat: false,
-            })),
-            Action::Key {
-                scancode: KEY_COUNT - 1,
-                pressed: true
-            },
+            action(&key(KEY_COUNT - 1, true, false, 0)),
+            Action::Deliver(
+                Event::Key {
+                    scancode: KEY_COUNT - 1,
+                    pressed: true,
+                    repeat: false
+                },
+                0
+            ),
             "the last slot is a real one"
         );
     }
@@ -253,9 +190,9 @@ mod tests {
     }
 
     #[test]
-    fn everything_the_guest_cannot_take_yet_is_named() {
+    fn every_other_native_event_reaches_the_guest() {
         let cases = [
-            (Event::Text("Fio".to_string()), Kind::Text),
+            (Event::Text("Fio".to_string()), 0),
             (
                 Event::Touch {
                     id: 1,
@@ -263,44 +200,37 @@ mod tests {
                     x: 0.5,
                     y: 0.5,
                 },
-                Kind::Touch,
+                0,
             ),
             (
                 Event::PadButton {
                     button: 0,
                     pressed: true,
                 },
-                Kind::Pad,
+                0,
             ),
-            (Event::PadAxis { axis: 0, value: 12 }, Kind::Pad),
-            (Event::Focus(true), Kind::Focus),
+            (Event::PadAxis { axis: 0, value: 12 }, 0),
+            (Event::Focus(true), 0),
             (
                 Event::Resized {
                     width: 1080,
                     height: 2400,
                 },
-                Kind::Resized,
+                0,
             ),
-            (Event::Back, Kind::Back),
+            (Event::Back, 0),
         ];
-        for (event, kind) in cases {
-            assert_eq!(action(&queued(&event)), Action::Deferred(kind), "{event:?}");
+        for (event, modifiers) in cases {
+            assert_eq!(
+                action(&queued(&event)),
+                Action::Deliver(event.clone(), modifiers),
+                "{event:?}"
+            );
         }
     }
 
     #[test]
     fn a_wake_up_is_not_an_event() {
         assert_eq!(action(&MkxpzEvent::with(window::NONE)), Action::Nothing);
-    }
-
-    #[test]
-    fn each_kind_is_reported_once_and_all_of_them_are_counted() {
-        let _guard = crate::test_lock::the_shared_state();
-        let mut deferred = Deferred::default();
-        deferred.note(Kind::Touch);
-        deferred.note(Kind::Touch);
-        deferred.note(Kind::Pad);
-        assert_eq!(deferred.kinds, vec![Kind::Touch, Kind::Pad]);
-        assert_eq!(deferred.events(), 3);
     }
 }

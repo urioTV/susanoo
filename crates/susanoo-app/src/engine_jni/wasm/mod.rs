@@ -26,9 +26,10 @@
 //!   file ([`launch`]);
 //! * the start-up's stages (`crate::startup_progress`) and the frame loop at the
 //!   game's own rate ([`pace`]);
-//! * stop, pause and resume: they arrive as the very events
-//!   `nativeStop`/`nativePause`/`nativeResume` already queue, and the loop parks
-//!   or leaves ([`input`]);
+//! * input ([`input`]): the native events the JNI calls already queue reach the
+//!   guest through its versioned event ingress (`Game::event`, a key with its
+//!   repeat flag and modifier mask), and stop, pause and resume park the loop
+//!   where the app's lifecycle belongs — the host's, never the guest's;
 //! * the guest's sound: the guest mixes it at a fixed 48 kHz on this thread and
 //!   `crate::guest_audio::Output` plays it from the device's own callback
 //!   through a bounded ring, so the realtime callback never waits for a frame.
@@ -49,9 +50,10 @@ use std::time::Duration;
 use susanoo_core::engine::GameLaunch;
 use susanoo_core::settings::Settings;
 
+use crate::events::Event;
 use crate::guest_audio::Output;
 use crate::startup_progress::{self, Stage};
-use crate::wasm_host::{Session, surface_renewed};
+use crate::wasm_host::{Game, Session, surface_renewed};
 use crate::window;
 
 use super::{Session as JniSession, panic_message};
@@ -157,6 +159,14 @@ fn play(launch: &GameLaunch, settings: &Settings) -> Result<i32, String> {
         .map_err(|error| format!("cannot unpack the Ruby runtime: {error}"))?;
     let mut session = Session::boot(&artifact, plan.options(stdlib))
         .map_err(|error| format!("the guest refused the game: {error:#}"))?;
+    if !session.game().supports_event() {
+        // A guest built before `susanoo_guest_event_v1` was exported: keys
+        // still reach it (`Game::key`), nothing else can.
+        crate::host::log(
+            "wasm: this guest was built without the event ingress \
+             (susanoo_guest_event_v1); only keys reach it",
+        );
+    }
     startup_progress::set(Stage::Running);
     crate::host::log("wasm: the game is running in the WASI guest");
     frame_loop(&mut session)
@@ -178,7 +188,6 @@ fn frame_loop(session: &mut Session) -> Result<i32, String> {
 
 fn run_frames(session: &mut Session, sound: &mut Option<Output>) -> Result<i32, String> {
     let mut pacer = pace::Pacer::new(frame_rate(session));
-    let mut deferred = input::Deferred::default();
     let mut mix_failure = None;
     let mut parked = false;
     loop {
@@ -188,10 +197,7 @@ fn run_frames(session: &mut Session, sound: &mut Option<Output>) -> Result<i32, 
         while let Some(event) = window::wait_event(0) {
             match input::action(&event) {
                 input::Action::Nothing => {}
-                input::Action::Quit => {
-                    report_deferred(&deferred);
-                    return Ok(0);
-                }
+                input::Action::Quit => return Ok(0),
                 input::Action::Halt(into) => {
                     if parked != into {
                         crate::host::log(if into {
@@ -205,13 +211,9 @@ fn run_frames(session: &mut Session, sound: &mut Option<Output>) -> Result<i32, 
                     // again instead of running a burst of catch-up frames.
                     pacer.restart();
                 }
-                input::Action::Key { scancode, pressed } => {
-                    session
-                        .game()
-                        .key(scancode, pressed)
-                        .map_err(|error| format!("the guest refused a key: {error:#}"))?;
+                input::Action::Deliver(event, modifiers) => {
+                    deliver(session.game(), &event, modifiers)?;
                 }
-                input::Action::Deferred(kind) => deferred.note(kind),
             }
         }
         // The host's own pause (a Compose menu over the game) and the app's
@@ -228,7 +230,6 @@ fn run_frames(session: &mut Session, sound: &mut Option<Output>) -> Result<i32, 
             .step()
             .map_err(|error| format!("the guest stopped: {error:#}"))?
         {
-            report_deferred(&deferred);
             return Ok(0);
         }
         // The guest presented from inside its frame; a surface that came back
@@ -294,12 +295,21 @@ fn frame_rate(session: &mut Session) -> i32 {
         .unwrap_or(DEFAULT_FRAME_RATE)
 }
 
-fn report_deferred(deferred: &input::Deferred) {
-    if deferred.events() != 0 {
-        crate::host::log(&format!(
-            "wasm: {} host events were not delivered (they need the guest's \
-             event ingress, see engine_jni/wasm/input.rs)",
-            deferred.events()
-        ));
+/// One native event to the guest: through the versioned event ingress when the
+/// module has it, and through the key-only one (`Game::key`) when it was built
+/// before that export.
+fn deliver(game: &mut Game, event: &Event, modifiers: u32) -> Result<(), String> {
+    if game.supports_event() {
+        return game
+            .event(event, modifiers)
+            .map_err(|error| format!("the guest refused an event: {error:#}"));
+    }
+    match event {
+        Event::Key {
+            scancode, pressed, ..
+        } => game
+            .key(*scancode, *pressed)
+            .map_err(|error| format!("the guest refused a key: {error:#}")),
+        _ => Ok(()),
     }
 }
