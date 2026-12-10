@@ -70,6 +70,14 @@ these same engine modules and RGSS classes into a CRuby reactor. Wasmtime
 runs the reactor and forwards the graphics operations to the native renderer.
 The shipped Android and libretro paths have not switched to this backend yet.
 
+A host that runs the guest itself can play its sound without the guest's own
+mixer being reachable from the callback: `guest_audio` opens a device at the
+guest's fixed 48 kHz and the stepping host pushes each step's frames into a
+bounded, lock-free ring that cpal's callback drains (silence while the game is
+paused, a cleared queue for a new session). libretro does not use it — the
+frontend pulls the mix and sends it itself — and the Android host does not
+call it yet.
+
 ### Rules of the architecture
 
 1. **Only the Ruby-owned boundary calls Ruby.** The classes are Rust; a Ruby

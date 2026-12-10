@@ -300,7 +300,7 @@ fn fill(slot: &Mutex<Option<Mixer>>, out: &mut [f32]) {
 /// `out`, `channels` per frame. Mono gets the average of the pair; more than
 /// two channels get the front pair and silence elsewhere.
 #[cfg_attr(target_os = "wasi", allow(dead_code))]
-fn map_frames<T: Copy>(
+pub(crate) fn map_frames<T: Copy>(
     stereo: &[f32],
     out: &mut [T],
     channels: usize,
