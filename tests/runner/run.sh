@@ -39,6 +39,12 @@ command -v "$ruby_bin" >/dev/null || die "no ruby to build the fixture with"
 # file fails before an engine is started.
 sentinel="$(sed -n 's/^# sentinel: //p' "$case_file" | head -1)"
 hang="$(sed -n 's/^# expect-hang: //p' "$case_file" | head -1)"
+# `# wasm-error: <message>`: a section raises. The native run shows the box and
+# exits 0; the WASI guest hands the exception to its stepping host (Game::step,
+# which owns the UI and the exit status), so that run must end with status 1 and
+# the guest's own `Error: guest step: the script runner: <message>` line. The
+# dump is checked against the baseline either way.
+wasm_error="$(sed -n 's/^# wasm-error: //p' "$case_file" | head -1)"
 limit="${RUNNER_TIMEOUT:-30}"
 [[ -n $hang ]] && limit="${RUNNER_TIMEOUT:-10}"
 
@@ -131,14 +137,23 @@ if [[ -n ${RUNNER_KEEP_RAW:-} ]]; then cp "$raw" "$out.raw"; fi
 # What comes back: the fixture's own lines, the backtrace line the runner prints
 # with Debug() when a section raises, and the beginning of the message it puts in
 # the box (whose text is cut at 31 bytes, MkxpzEvent::text being char[32]).
-grep -oE "RUNNER: .*|Script '[^']*' line [0-9]+.*|^[^ ].*:[0-9]+:in \`.*|^[[:space:]]+from .*" "$raw" \
+# The backtrace line is quoted `name' by Ruby 3.1 (the native engine) and 'name'
+# by Ruby 3.4 (the WASI guest): both are the Debug() line, and both are kept.
+grep -oE "RUNNER: .*|Script '[^']*' line [0-9]+.*|^[^ ].*:[0-9]+:in [\`'].*|^[[:space:]]+from .*" "$raw" \
   | sed -e 's/\r$//' -e 's/[[:space:]]*$//' > "$out"
 dumped=$?
 
 # The engine hangs when it has to show a message box: EventThread::showMessageBox
 # waits on msgBoxDone, which nothing sets. A case that expects that declares it;
 # every other run must end on its own, and a timeout is a failure, not a result.
-if [[ -n $hang ]]; then
+if [[ $host == wasm && -n $wasm_error ]]; then
+  [[ -e $timed_out ]] && die "$name did not finish within ${limit}s (see $raw)"
+  [[ $status -ne 0 ]] \
+    || die "$name: expected the guest to end with its script error, it exited with 0"
+  grep -qxF "Error: guest step: the script runner: $wasm_error" "$raw" \
+    || { echo "run.sh: $name: the guest did not report '$wasm_error'; tail of the log:" >&2
+         tail -25 "$raw" >&2; exit 1; }
+elif [[ -n $hang ]]; then
   [[ -e $timed_out ]] \
     || die "$name: expected the run to end in the message box, it exited with $status instead (see $raw)"
 else
