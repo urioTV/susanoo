@@ -35,6 +35,10 @@ mod state;
 
 pub use artifact::{Artifact, Stdlib};
 pub use config::EngineConfig;
+// A standalone host's surface lifecycle: a host that steps the guest presents
+// from inside the frame and asks these two when the platform surface changed
+// (`engine_jni::wasm`).
+pub use gpu::{repaint, surface_renewed};
 pub use session::{Options, Session};
 
 use std::path::Path;

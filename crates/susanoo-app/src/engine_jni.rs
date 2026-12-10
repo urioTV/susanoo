@@ -65,6 +65,11 @@ use crate::events::Event;
 use crate::startup_progress::Stage;
 use crate::window::{self, MkxpzEvent};
 
+// The opt-in WASI backend (`wasm-host` builds only): the same Kotlin ABI, the
+// guest in place of the native engine. `start_session` picks it per run.
+#[cfg(feature = "wasm-host")]
+mod wasm;
+
 /* ---- the contract, as the Kotlin side sees it --------------------------- */
 
 /// What the Kotlin host polls: which stage of the start-up is running.
@@ -520,10 +525,27 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
         launch.title,
         launch.game_dir.display()
     ));
+    // Which backend runs the game: the native engine, unchanged, unless this
+    // run asked for the WASI guest and the build embeds one
+    // (`debug.susanoo.backend=wasm`, `engine_jni/wasm`).
+    #[cfg(feature = "wasm-host")]
+    let wasm_backend = wasm::requested();
+    #[cfg(not(feature = "wasm-host"))]
+    let wasm_backend = false;
+    if wasm_backend {
+        crate::host::log("engine: this run boots the game in the WASI guest");
+    }
     let thread_session = Arc::clone(&session);
     let spawned = std::thread::Builder::new()
         .name("engine-jni".into())
-        .spawn(move || engine_thread(thread_session, launch, settings));
+        .spawn(move || {
+            #[cfg(feature = "wasm-host")]
+            if wasm_backend {
+                wasm::run(thread_session, launch, settings);
+                return;
+            }
+            engine_thread(thread_session, launch, settings)
+        });
     match spawned {
         Ok(thread) => {
             *session
