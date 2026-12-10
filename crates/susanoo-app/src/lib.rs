@@ -48,6 +48,10 @@ pub mod graphics_engine;
 pub mod graphics_host;
 #[cfg(target_os = "wasi")]
 pub mod guest;
+// The sound card for the guest's 48 kHz mixer: the host's side of the WASI
+// boundary, so it exists everywhere the guest can be run (not in the guest).
+#[cfg(not(target_os = "wasi"))]
+pub mod guest_audio;
 pub mod host;
 pub mod http_host;
 pub mod images;
