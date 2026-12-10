@@ -1,9 +1,41 @@
 //! Native owner of a WASI game. A game can only access the directories it is
 //! given, and the renderer is driven on the same thread that calls `step`.
+//!
+//! A host does not build a game out of these pieces itself: [`Artifact`] loads
+//! its build's embedded bundle (the AOT image and the pinned Ruby standard
+//! library), [`EngineConfig`] writes the engine settings, and [`Session`] owns
+//! one booted guest together with every mount and the identity a state is
+//! bound to. The libretro core boots games through exactly this layer, and the
+//! Android application is meant to; [`Game`] stays public for a developer tool
+//! that boots a module it names itself (`examples/run_guest.rs`).
+//!
+//! # Booting a game
+//!
+//! 1. [`Artifact::load`] once per process with the bytes the host embedded
+//!    (`include_bytes!` of its build's AOT image and Ruby archive).
+//! 2. [`EngineConfig::write`] for the settings file the engine's
+//!    `--mkxpz-config=` names: a path inside a mount the guest reads.
+//! 3. [`Artifact::unpack_stdlib`] (a fresh tree, as the core boots) or
+//!    [`Artifact::cached_stdlib`] (one extraction per archive under the
+//!    host's own data root) for the pinned Ruby tree.
+//! 4. [`Session::boot`] with the mounts, the settings path and the engine's
+//!    command line.
+//! 5. Per frame: [`Game::step`], [`Game::key`], [`Game::mix`], [`Game::size`],
+//!    [`Game::frame_rate`]; [`Game::reset`] for the game's own reset, and
+//!    [`Game::save_state`]/[`Game::restore_state`] (or [`Session::reboot`])
+//!    for states. The picture, the devices, the audio output and every
+//!    platform service stay the host's.
 
+mod artifact;
 mod companion;
+mod config;
 mod gpu;
+mod session;
 mod state;
+
+pub use artifact::{Artifact, Stdlib};
+pub use config::EngineConfig;
+pub use session::{Options, Session};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -51,7 +83,9 @@ impl HostMonotonicClock for Clock {
 }
 
 /// The host paths exposed to the module. None of these paths are exposed under
-/// their original names in the guest.
+/// their original names in the guest, and the game's folder is mounted
+/// read-only: a game never writes into its own folder, and no host may ask for
+/// a writable game mount.
 pub struct Mounts<'a> {
     pub game: &'a Path,
     pub data: &'a Path,
@@ -131,6 +165,16 @@ impl Game {
             builder.preopened_dir(saves, "/save", DirPerms::all(), FilePerms::all())?;
         }
         if let Some(usr) = mounts.ruby_usr {
+            // The Ruby tree is a build artifact, not the game's own: a tree
+            // that is the game folder (or contains it) would expose the game
+            // twice, and a parent of it would expose whatever else lives in
+            // that directory to the module.
+            let usr = usr.canonicalize()?;
+            if usr.starts_with(&game) || game.starts_with(&usr) {
+                return Err(wasmtime::Error::msg(
+                    "the Ruby tree must be separate from the game folder",
+                ));
+            }
             builder.preopened_dir(usr, "/usr", DirPerms::READ, FilePerms::READ)?;
         }
         let host = Host {

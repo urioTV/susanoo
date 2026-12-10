@@ -25,22 +25,25 @@ pokedaisy-companion = []
 # The game runs as a WASI module (`crates/susanoo-guest`); without it the core
 # refuses every game. On by default: `build.rs` embeds the module and the Ruby
 # standard library named by SUSANOO_GUEST_AOT / SUSANOO_GUEST_STDLIB.
-wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:sha2", "dep:tar", "dep:tempfile", "dep:walkdir", "dep:wasmtime"]
+#
+# The session itself — AOT deserialization, the standard library's extraction
+# and mounts, the engine settings, the game identity — is `susanoo-app`'s
+# `wasm-host` layer. This crate keeps the state envelope's zlib (`flate2`) and
+# SHA-256 (`sha2`).
+wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:sha2", "dep:wasmtime"]
 
 [dependencies]
 susanoo-app.workspace = true
 susanoo-core.workspace = true
 susanoo-input = { path = "../susanoo-input" }
-# The engine's host configuration the core writes into the save directory.
-serde_json.workspace = true
 flate2 = { version = "1", optional = true }
 sha2 = { version = "0.10", optional = true }
-tar = { version = "0.4", default-features = false, optional = true }
-walkdir = { version = "2", optional = true }
-tempfile = { version = "3", optional = true }
 wasmtime = { version = "=36.0.24", default-features = false, features = ["runtime", "std"], optional = true }
 
 [dev-dependencies]
 # The test game's Scripts.rxdata: a Marshal pack of zlib sections, as RPG Maker
 # writes it (the same zlib backend the engine's runner inflates with).
 flate2 = "1"
+# The engine settings file the core writes is checked as JSON, the way the
+# engine reads it.
+serde_json.workspace = true

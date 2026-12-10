@@ -230,7 +230,7 @@ impl Core {
             .map(|k| (k, true))
             .chain(released.into_iter().map(|k| (k, false)))
         {
-            if let Err(error) = self.guest.game.key(scancode, pressed) {
+            if let Err(error) = self.guest.session.game().key(scancode, pressed) {
                 log(log_level::ERROR, &format!("WASM input: {error:#}"));
             }
         }
@@ -244,7 +244,7 @@ impl Core {
         }
         let guest = &mut *self.guest;
         guest.snapshot = None;
-        match guest.game.step() {
+        match guest.session.game().step() {
             Ok(true) => {}
             Ok(false) => return None,
             Err(error) => {
@@ -271,9 +271,9 @@ impl Core {
             return None;
         }
         if guest.snapshot.is_none() {
-            let identity = guest.identity;
+            let identity = *guest.session.identity();
             guest.snapshot =
-                match state::save(&mut guest.game, &identity, self.audio_owed, self.pad) {
+                match state::save(guest.session.game(), &identity, self.audio_owed, self.pad) {
                     Ok(snapshot) => Some(snapshot),
                     Err(error) => {
                         log(log_level::WARN, &format!("WASM save state: {error:#}"));
@@ -286,12 +286,19 @@ impl Core {
 
     fn frame_rate(&mut self) -> f64 {
         let fallback = self.fps as i32;
-        f64::from(self.guest.game.frame_rate().unwrap_or(fallback).max(1))
+        f64::from(
+            self.guest
+                .session
+                .game()
+                .frame_rate()
+                .unwrap_or(fallback)
+                .max(1),
+        )
     }
 
     fn mix_audio(&mut self) {
         for chunk in self.mix.chunks_mut(8192 * 2) {
-            if let Err(error) = self.guest.game.mix(chunk) {
+            if let Err(error) = self.guest.session.game().mix(chunk) {
                 log(log_level::ERROR, &format!("WASM audio: {error:#}"));
                 chunk.fill(0.0);
             }
@@ -409,19 +416,10 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
 /// the data directory (where the game's own saves go) and the engine settings
 /// a core needs. Answers its path.
 fn host_config(save: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(save).map_err(|err| format!("{}: {err}", save.display()))?;
-    let path = save.join("susanoo-libretro.json");
-    let config = serde_json::json!({
-        // System.data_directory and the lights-out data: the game's saves.
-        "susanooDataPath": "/save",
-        "vsync": false,
-        "syncToRefreshrate": false,
-        "fixedAspectRatio": true,
-        // F12 reset (retro_reset's path).
-        "enableReset": true,
-    });
-    let text = serde_json::to_vec_pretty(&config).map_err(|err| err.to_string())?;
-    std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
+    let path = save.join(wasm_runtime::CONFIG_NAME);
+    wasm_runtime::config()
+        .write(&path)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
     Ok(path)
 }
 
@@ -557,8 +555,8 @@ fn load_guest(path: PathBuf, save: &Path) -> bool {
             None
         };
         let mut guest = wasm_runtime::Guest::boot(path, save, &data, preload.as_deref())?;
-        let base = guest.game.size()?;
-        let fps = f64::from(guest.game.frame_rate()?.max(1));
+        let base = guest.session.game().size()?;
+        let fps = f64::from(guest.session.game().frame_rate()?.max(1));
         Ok((guest, base, fps))
     }
 
@@ -781,7 +779,7 @@ pub extern "C" fn retro_reset() {
     guarded((), "retro_reset", || {
         if let Some(core) = core().as_mut() {
             core.guest.snapshot = None;
-            if let Err(error) = core.guest.game.reset() {
+            if let Err(error) = core.guest.session.game().reset() {
                 log(log_level::ERROR, &format!("WASM reset: {error:#}"));
             }
         }

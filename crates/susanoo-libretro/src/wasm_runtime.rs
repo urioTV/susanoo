@@ -1,105 +1,87 @@
-//! The optional in-process WASM engine. Only immutable build artifacts may
-//! supply its native AOT image, never the frontend or the game directory.
+//! The core's guest session: `susanoo-app`'s shared WASI host with this
+//! build's embedded bundle.
+//!
+//! Only immutable build artifacts may supply the native AOT image, never the
+//! frontend or the game directory ([`susanoo::wasm_host::Artifact::load`]). The
+//! boot itself, the mounts, the engine settings and the game identity are the
+//! shared layer's (`susanoo::wasm_host::Session`), so the same game boot path
+//! serves this core and the Android application.
+//!
+//! What stays here is what is libretro's: the state envelope
+//! (`crate::state`), the audio it owes the frontend, the pad it remembers and
+//! the picture it converts. The identity is the session's; a state is written
+//! and read against it.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use flate2::read::GzDecoder;
-use susanoo::wasm_host::{Game, Mounts, engine};
-use wasmtime::{Module, Result};
+use susanoo::wasm_host::{Artifact, EngineConfig, Options, Session};
+use wasmtime::Result;
 
 const AOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/SUSANOO_GUEST_AOT"));
 const STDLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/SUSANOO_GUEST_STDLIB"));
 
+/// The guest path of the frontend's save directory: the game's own saves and
+/// the engine settings file live there.
+const SAVE_MOUNT: &str = "/save";
+
+/// The engine settings file in the frontend's save directory. Its content is
+/// part of a state's identity.
+pub(crate) const CONFIG_NAME: &str = "susanoo-libretro.json";
+
+/// The engine's command line: the settings the frontend's save directory
+/// holds.
+const CONFIG_FLAG: &str = "--mkxpz-config=/save/susanoo-libretro.json";
+
 pub fn available() -> bool {
-    !AOT.is_empty() && !STDLIB.is_empty()
+    Artifact::available(AOT, STDLIB)
 }
 
+/// The engine settings a libretro core gives the guest: the frontend paces,
+/// presents and scales the picture, and the game's own saves go to its save
+/// directory.
+pub fn config() -> EngineConfig {
+    EngineConfig::libretro(SAVE_MOUNT)
+}
+
+/// One loaded game: the shared session plus what a libretro frontend is shown.
 pub struct Guest {
-    pub game: Game,
+    pub session: Session,
     pub rgba: Vec<u8>,
     pub snapshot: Option<Vec<u8>>,
-    module: Module,
-    game_path: PathBuf,
-    save_path: PathBuf,
-    data_path: PathBuf,
-    preload: Option<String>,
-    /// The build, stdlib, configuration and game files this guest was loaded
-    /// from. Computed once: a game's own folder does not change under a run.
-    pub identity: [u8; 32],
-    // The preopened directory must outlive the WASI store.
-    stdlib: tempfile::TempDir,
-}
-
-fn unpack_stdlib(destination: &Path) -> io::Result<()> {
-    let mut archive = tar::Archive::new(GzDecoder::new(STDLIB));
-    archive.set_preserve_mtime(false);
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        let kind = entry.header().entry_type();
-        if (!kind.is_file() && !kind.is_dir()) || !entry.unpack_in(destination)? {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid embedded Ruby standard library entry",
-            ));
-        }
-    }
-    Ok(())
 }
 
 impl Guest {
     pub fn boot(game: &Path, save: &Path, data: &Path, preload: Option<&str>) -> Result<Self> {
-        let stdlib = tempfile::Builder::new()
-            .prefix("ruby-wasi-")
-            .tempdir_in(data)?;
-        unpack_stdlib(stdlib.path())?;
-        let runtime = engine(None)?;
-        // SAFETY: this immutable library section was embedded at build time
-        // from our pinned Wasmtime compiler, not supplied by the frontend.
-        let module = unsafe { Module::deserialize(&runtime, AOT)? };
-        let mounts = Mounts {
-            game,
-            data,
-            saves: Some(save),
-            ruby_usr: Some(stdlib.path()),
-        };
-        let arguments = ["--mkxpz-config=/save/susanoo-libretro.json".to_string()];
-        let mounts_game = game.to_path_buf();
-        let game = Game::boot(&module, mounts, &arguments, preload)?;
-        let identity = crate::state::identity(
-            AOT,
-            STDLIB,
-            &mounts_game,
-            &save.join("susanoo-libretro.json"),
-            preload,
+        let artifact = Artifact::load(AOT, STDLIB)?;
+        // A private extraction, deleted with the game: a frontend's directories
+        // outlive builds, and a stale cache would be an untrusted copy of the
+        // pins. `Artifact::cached_stdlib` is the application's variant.
+        let stdlib = artifact.unpack_stdlib(data)?;
+        let config = save.join(CONFIG_NAME);
+        let session = Session::boot(
+            &artifact,
+            Options {
+                game,
+                data,
+                saves: Some(save),
+                stdlib,
+                config: &config,
+                preload,
+                arguments: vec![CONFIG_FLAG.to_string()],
+            },
         )?;
         Ok(Self {
-            identity,
-            game,
+            session,
             rgba: Vec::new(),
             snapshot: None,
-            module,
-            game_path: mounts_game,
-            save_path: save.to_path_buf(),
-            data_path: data.to_path_buf(),
-            preload: preload.map(str::to_owned),
-            stdlib,
         })
     }
 
+    /// The state envelope's payload, restored into a fresh instance of the
+    /// same mounts and identity. A refused payload leaves the game running.
     pub fn restore(&mut self, envelope: &[u8]) -> Result<(f64, u32)> {
         let saved = crate::state::load(envelope)?;
-        let identity = self.identity;
-        let mounts = Mounts {
-            game: &self.game_path,
-            data: &self.data_path,
-            saves: Some(&self.save_path),
-            ruby_usr: Some(self.stdlib.path()),
-        };
-        let arguments = ["--mkxpz-config=/save/susanoo-libretro.json".to_string()];
-        let mut game = Game::boot(&self.module, mounts, &arguments, self.preload.as_deref())?;
-        game.restore_state(&identity, &saved.bytes)?;
-        self.game = game;
+        self.session.reboot(Some(&saved.bytes))?;
         self.snapshot = None;
         Ok((saved.audio_owed, saved.pad))
     }

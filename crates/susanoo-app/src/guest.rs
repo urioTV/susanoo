@@ -24,7 +24,10 @@ use std::ffi::{c_char, c_int};
 
 use magnus::{RModule, Ruby, Value, function, prelude::*};
 
+use crate::events::Event;
+use crate::events::codec::{self, CodecError};
 use crate::startup_host::GuestRun;
+use crate::window::{self, MkxpzEvent};
 
 unsafe extern "C" {
     fn susanoo_guest_no_open_files() -> c_int;
@@ -313,6 +316,91 @@ pub extern "C" fn susanoo_guest_key(scancode: c_int, pressed: c_int) {
         pressed: pressed != 0,
         repeat: false,
     });
+}
+
+/// Results of [`susanoo_guest_event_v1`]. `EVENT_OK`: the event was queued
+/// for the game's next frame.
+pub const EVENT_OK: c_int = 0;
+/// The message is not a valid version 1 event (`events/codec.rs`).
+pub const EVENT_MALFORMED: c_int = -1;
+/// The message's version is not 1.
+pub const EVENT_UNSUPPORTED_VERSION: c_int = -2;
+/// The event cannot be delivered to a guest: a background transition, which
+/// would halt the engine's threads, and the guest has no thread to halt.
+pub const EVENT_NOT_IN_GUEST: c_int = -3;
+/// No game is running (before boot, or after the game ended).
+pub const EVENT_NO_GAME: c_int = -4;
+/// The export panicked; nothing was queued.
+pub const EVENT_PANIC: c_int = -5;
+
+/// One native event, as the host encodes it (`events/codec.rs`, version 1).
+///
+/// Ingress semantics, the same as [`susanoo_guest_key`]: the host calls this
+/// between two [`susanoo_guest_step`] calls, on the thread that owns the
+/// module. The event goes into the window queue the engine's loop reads, and
+/// the next step's `pump_events` handles it before the frame runs. Nothing
+/// here calls Ruby, and nothing here runs a frame.
+///
+/// # Safety
+/// `bytes` names `len` readable bytes (`len` 0 may pass a null pointer).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn susanoo_guest_event_v1(bytes: *const u8, len: usize) -> c_int {
+    let message: &[u8] = if len == 0 {
+        &[]
+    } else if bytes.is_null() {
+        return EVENT_MALFORMED;
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { std::slice::from_raw_parts(bytes, len) }
+    };
+    std::panic::catch_unwind(|| ingest_event(message)).unwrap_or(EVENT_PANIC)
+}
+
+/// The body of [`susanoo_guest_event_v1`].
+fn ingest_event(message: &[u8]) -> c_int {
+    let running = GUEST.with(|guest| guest.borrow().as_ref().is_some_and(|guest| !guest.finished));
+    if !running {
+        return EVENT_NO_GAME;
+    }
+    let decoded = match codec::decode(message) {
+        Ok(decoded) => decoded,
+        Err(CodecError::UnsupportedVersion(_)) => return EVENT_UNSUPPORTED_VERSION,
+        Err(error) => {
+            crate::host::log(&format!("guest event: {error}"));
+            return EVENT_MALFORMED;
+        }
+    };
+    match decoded.event {
+        Event::Background(true) => return EVENT_NOT_IN_GUEST,
+        // The key's modifiers are the engine's mask in `event.c`, which the
+        // loop reads for the fullscreen toggle; `Event` has no field for them,
+        // so the queue entry is built here, as `window.rs` builds the others.
+        Event::Key {
+            scancode,
+            pressed,
+            repeat,
+        } => {
+            let mut key = MkxpzEvent::with(if pressed {
+                window::KEY_DOWN
+            } else {
+                window::KEY_UP
+            });
+            key.a = scancode;
+            key.c = decoded.modifiers as i32;
+            key.d = i32::from(repeat);
+            window::post(key);
+        }
+        // The engine's text holds 31 bytes per event: a longer text becomes
+        // several events, each a whole character run.
+        Event::Text(text) => {
+            let limit = MkxpzEvent::default().text.len() - 1;
+            for piece in codec::split_text(&text, limit) {
+                window::post_event(&Event::Text(piece.to_owned()));
+            }
+        }
+        other => window::post_event(&other),
+    }
+    EVENT_OK
 }
 
 /// Mixes `frames` stereo frames of the game's sound into `out` (f32, L then R).

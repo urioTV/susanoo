@@ -5,6 +5,8 @@
 //! toolkit-free: nothing outside `window.rs` knows which platform produced
 //! them.
 
+pub mod codec;
+
 /// A finger's phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchPhase {
