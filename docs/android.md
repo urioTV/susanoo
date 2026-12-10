@@ -1289,18 +1289,59 @@ libraries. The release engine archive uses the same binary per ABI.
 Each ABI keeps its own Ruby install and build directory
 (`runtime/ruby-android/install/<abi>`, `runtime/ruby-android/build-<abi>`).
 
-### Optional WASI guest bundle (`WASM=1`, packaging only)
+### Optional WASI guest bundle (`WASM=1`)
 
 `WASM=1 ABIS=x86_64 ./android/compose/build-apk.sh` also builds the WASI guest
 with `crates/susanoo-guest/build-artifacts.sh` (`GUEST_ROOT`, default
 `target/wasm-guest`) and builds each `libsusanoo.so` with the `wasm-host`
 feature, so the library embeds the per-ABI AOT module and the Ruby stdlib.
-The build checks that both byte strings are inside the library. **Status:
-the embedding check currently fails** (exit 1): nothing in `susanoo-app/src`
-includes the generated module yet, so rustc drops the unused constants. The
-consumer line lands with the WASM JNI adapter. The default (`WASM=0`) is the
-native engine and is unchanged, and is the verified packaging path. Nothing in this path runs
-the guest: a `WASM=1` APK is packaged, not verified on a device.
+The build checks that both byte strings are inside the library. The one
+consumer of the generated module is `crates/susanoo-app/src/engine_jni/wasm/
+bundle.rs`: without a Rust reference the `include_bytes!` constants are
+dropped and the library carries no guest. The default (`WASM=0`) is the native
+engine and is unchanged.
+
+Such an APK still starts the native engine unless the run asks for the guest:
+
+```sh
+adb shell setprop debug.susanoo.backend wasm   # native | wasm (unset: native)
+adb shell setprop debug.susanoo.backend native
+```
+
+`SUSANOO_BACKEND=wasm` is the same switch on the desktop. A build without an
+embedded guest, and an unknown value, keep the native engine. With the guest
+the Kotlin `EngineBridge` ABI is unchanged; what differs is behind it:
+
+* the game's folder is mounted **read-only** at `/game`, the app's run
+directory (`runs/<id>`) writable at `/data` and the game's own saves
+directory (`saves/<name>-<hash>`, the one the native engine and the launcher
+use) at `/save`, so a save made by one backend is found by the other;
+* the start-up stages the host polls (`nativeStage`/`nativeStageText`) are
+the guest's: reading the files, starting the Ruby engine, running;
+* the frame loop paces the guest at the game's own rate
+(`susanoo_guest_frame_rate`, 40 or 60 for the RPG Maker engines) and the
+player's speed multiplier, without a burst of catch-up frames after a long
+frame, a pause or a trip to the background;
+* stop, pause, resume and the app's lifecycle park or end the loop: they are
+the host's, and a `Background(true)` is never sent to the guest (its engine's
+halt would wait on the thread that has to acknowledge it);
+* input reaches the guest as the native events the JNI calls already queue
+(`susanoo_guest_event_v1`, a key with its repeat flag and modifier mask);
+* the picture is presented from inside the guest's frame through the same
+renderer and surface lifecycle as the native engine, and the last picture is
+put back after a surface comes back or is resized;
+* the sound is the guest's own 48 kHz mix, played through
+`guest_audio::Output` (a bounded ring drained by the device's callback). A
+device that cannot play 48 kHz gets no stream, and the game runs silently.
+
+The guest is unpacked once per Ruby archive into `<app data>/wasm`.
+
+What this backend does not do yet, deliberately: the services the engine asks a
+window for (the soft keyboard, fullscreen, keeping the screen on) are the guest's
+own window state, so the host's `nativePollIme`/`nativePollFullscreen`/
+`nativePollKeepScreenOn` answers do not change in a guest run; the companion
+channel and save states are the guest's to wire; and the whole path is untested
+on a device — the application still ships the native engine by default.
 
 `susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as

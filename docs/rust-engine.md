@@ -68,15 +68,20 @@ PokeDaisy's PC game screen, with no JNI and software pictures.
 The in-development [WASI guest](../crates/susanoo-guest/README.md) compiles
 these same engine modules and RGSS classes into a CRuby reactor. Wasmtime
 runs the reactor and forwards the graphics operations to the native renderer.
-The shipped Android and libretro paths have not switched to this backend yet.
+The libretro core runs games through it on demand, and the Android application
+can: `debug.susanoo.backend=wasm` (`SUSANOO_BACKEND=wasm` on the desktop) boots
+a game in the guest behind the unchanged `EngineBridge` ABI
+(`engine_jni/wasm`, `docs/android.md`). The native engine is still the default
+and the verified path, and only a build with an embedded guest bundle (the
+`wasm-host` feature, `WASM=1` in the APK build) can take the option.
 
 A host that runs the guest itself can play its sound without the guest's own
 mixer being reachable from the callback: `guest_audio` opens a device at the
 guest's fixed 48 kHz and the stepping host pushes each step's frames into a
 bounded, lock-free ring that cpal's callback drains (silence while the game is
 paused, a cleared queue for a new session). libretro does not use it — the
-frontend pulls the mix and sends it itself — and the Android host does not
-call it yet.
+frontend pulls the mix and sends it itself — the Android WASI backend does
+(`engine_jni/wasm`), and a device that cannot play 48 kHz gets no stream.
 
 ### Rules of the architecture
 
