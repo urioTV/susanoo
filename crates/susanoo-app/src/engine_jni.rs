@@ -65,8 +65,11 @@ use crate::events::Event;
 use crate::startup_progress::Stage;
 use crate::window::{self, MkxpzEvent};
 
-// The opt-in WASI backend (`wasm-host` builds only): the same Kotlin ABI, the
-// guest in place of the native engine. `start_session` picks it per run.
+// Which engine runs a game: the embedded WASI guest (the Android application's
+// runtime), or the native engine as a development comparison.
+mod backend;
+// The WASI backend (`wasm-host` builds only): the same Kotlin ABI, the guest in
+// place of the native engine. `start_session` picks it per run.
 #[cfg(feature = "wasm-host")]
 mod wasm;
 
@@ -491,6 +494,49 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
             return start::PREPARATION_FAILED;
         }
     };
+    // Which backend runs the game: the WASI guest on Android, decided from the
+    // build and the run's request (`debug.susanoo.backend`, `engine_jni/wasm`).
+    // A release Android build refuses the native engine, and a build without a
+    // guest refuses both: this is never a silent fallback. The decision comes
+    // before the process's one engine run is claimed, so a corrected setting
+    // (or a rebuilt library) can still start a game.
+    let choice = backend::choose(
+        backend::Build {
+            platform: if cfg!(target_os = "android") {
+                backend::Platform::Android
+            } else {
+                backend::Platform::Desktop
+            },
+            #[cfg(feature = "wasm-host")]
+            guest_available: wasm::available(),
+            #[cfg(not(feature = "wasm-host"))]
+            guest_available: false,
+            comparison_build: cfg!(debug_assertions),
+        },
+        crate::render::setting("backend").as_deref(),
+    );
+    let wasm_backend = match choice {
+        backend::Choice::Guest => {
+            crate::host::log("engine: this run boots the game in the WASI guest");
+            true
+        }
+        backend::Choice::Native { comparison } => {
+            if comparison {
+                crate::host::log(
+                    "engine: this development build runs the native engine for \
+                     comparison (debug.susanoo.backend=native)",
+                );
+            } else {
+                crate::host::log("engine: this run boots the game in the native engine");
+            }
+            false
+        }
+        backend::Choice::Refused(reason) => {
+            crate::host::log(&format!("engine: {reason}"));
+            session.finish(1, Some(reason));
+            return start::PREPARATION_FAILED;
+        }
+    };
     if ENGINE_RAN.swap(true, Ordering::SeqCst) {
         let message = "the engine already ran in this process; the shell restarts it".to_string();
         crate::host::log(&format!("engine: {message}"));
@@ -525,16 +571,6 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
         launch.title,
         launch.game_dir.display()
     ));
-    // Which backend runs the game: the native engine, unchanged, unless this
-    // run asked for the WASI guest and the build embeds one
-    // (`debug.susanoo.backend=wasm`, `engine_jni/wasm`).
-    #[cfg(feature = "wasm-host")]
-    let wasm_backend = wasm::requested();
-    #[cfg(not(feature = "wasm-host"))]
-    let wasm_backend = false;
-    if wasm_backend {
-        crate::host::log("engine: this run boots the game in the WASI guest");
-    }
     let thread_session = Arc::clone(&session);
     let spawned = std::thread::Builder::new()
         .name("engine-jni".into())
@@ -544,6 +580,19 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
                 wasm::run(thread_session, launch, settings);
                 return;
             }
+            // The release Android build has no way here: `choose` refuses
+            // everything but the guest, and the guest returned above. The
+            // native thread body is left out of such a build entirely, so a
+            // game can never run in it even if the policy above were wrong.
+            #[cfg(all(target_os = "android", not(debug_assertions)))]
+            {
+                let message = "the native engine is not part of a release Android \
+                               build"
+                    .to_string();
+                crate::host::log(&format!("engine: {message}"));
+                thread_session.finish(1, Some(message));
+            }
+            #[cfg(not(all(target_os = "android", not(debug_assertions))))]
             engine_thread(thread_session, launch, settings)
         });
     match spawned {
@@ -564,6 +613,11 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
 }
 
 /// The engine's thread: the SoundFont, the start-up, the loop, and the end.
+///
+/// A development build's comparison path only. A release Android build has no
+/// copy of this body at all: its games run in the WASI guest
+/// (`engine_jni/backend.rs`, and the `cfg` at the spawn site).
+#[cfg(not(all(target_os = "android", not(debug_assertions))))]
 fn engine_thread(
     session: Arc<Session>,
     launch: susanoo_core::engine::GameLaunch,

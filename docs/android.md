@@ -10,7 +10,10 @@ process returns to the library after a game has used the Ruby VM.
 
 That shape is deliberate: Susanoo is the engine. The engine's classes, the
 Ruby VM, the script runner and the frame cycle are Rust in this workspace;
-the APK carries `libsusanoo.so` and mkxp-z's CRuby fork, and nothing else in C.
+the APK carries `libsusanoo.so` with the embedded WASI guest (the engine and
+its CRuby 3.4 as one module), and the native CRuby 3.1 fork is a build-time
+input for the development comparison engine only — a release APK contains no
+native engine and no native CRuby (see *The native engine in a release APK*).
 
 ## Pieces
 
@@ -32,7 +35,9 @@ the APK carries `libsusanoo.so` and mkxp-z's CRuby fork, and nothing else in C.
 LauncherActivity (the launcher icon, separate process)
   └─ explicit intent: the game's device path
        └─ GameActivity (process :engine, not exported)
-            └─ libsusanoo.so → the JNI session → wgpu presents into the SurfaceView
+            └─ libsusanoo.so → the JNI session → the WASI guest's frame → wgpu
+               presents into the SurfaceView (the release APK's game runtime; a
+               development comparison build can run the native engine instead)
                  ├─ start-up overlay until the first *game* frame (nativeFirstFramePresented)
                  ├─ Back → the Compose pause menu, a real pause (nativeSetGamePaused)
                  └─ end or failure → the session reports ENDED/FAILED → the activity
@@ -47,7 +52,11 @@ copied, and a game folder is never written to.
 
 ## The host tables
 
-There is no C ABI and no `susanoo-host.h` any more. The engine's classes call
+The guest carries the engine and the tables it hands its own Ruby VM; the
+host's job is the device (surface, renderer, sound card, app paths) and the JNI
+session. The native engine — a development comparison build's runtime — still
+installs the same tables through `crates/susanoo-app/src/engine.rs`'s `install`.
+There is no C ABI and no `susanoo-host.h` any more. The classes call
 the host's Rust functions directly, and `crates/susanoo-app/src/engine.rs`'s
 `install` hands `susanoo-ruby` the tables it needs once, before the VM starts:
 the Audio, Input and Graphics modules, the Font registry, `Color`/`Tone`/
@@ -1289,28 +1298,41 @@ libraries. The release engine archive uses the same binary per ABI.
 Each ABI keeps its own Ruby install and build directory
 (`runtime/ruby-android/install/<abi>`, `runtime/ruby-android/build-<abi>`).
 
-### Optional WASI guest bundle (`WASM=1`)
+### The WASI guest (`WASM=1`, the default)
 
-`WASM=1 ABIS=x86_64 ./android/compose/build-apk.sh` also builds the WASI guest
-with `crates/susanoo-guest/build-artifacts.sh` (`GUEST_ROOT`, default
+Every packaged APK runs games in the WASI guest. `build-apk.sh` builds the
+guest with `crates/susanoo-guest/build-artifacts.sh` (`GUEST_ROOT`, default
 `target/wasm-guest`) and builds each `libsusanoo.so` with the `wasm-host`
-feature, so the library embeds the per-ABI AOT module and the Ruby stdlib.
-The build checks that both byte strings are inside the library. The one
-consumer of the generated module is `crates/susanoo-app/src/engine_jni/wasm/
-bundle.rs`: without a Rust reference the `include_bytes!` constants are
-dropped and the library carries no guest. The default (`WASM=0`) is the native
-engine and is unchanged.
-
-Such an APK still starts the native engine unless the run asks for the guest:
+feature, so the library embeds the per-ABI AOT module and the Ruby archive. The
+build checks that both byte strings are inside the library. The one consumer of
+the generated module is `crates/susanoo-app/src/engine_jni/wasm/bundle.rs`:
+without a Rust reference the `include_bytes!` constants are dropped and the
+library carries no guest.
 
 ```sh
-adb shell setprop debug.susanoo.backend wasm   # native | wasm (unset: native)
-adb shell setprop debug.susanoo.backend native
+nix develop .#default --option builders '' -c ./android/compose/build-apk.sh
 ```
 
-`SUSANOO_BACKEND=wasm` is the same switch on the desktop. A build without an
-embedded guest, and an unknown value, keep the native engine. With the guest
-the Kotlin `EngineBridge` ABI is unchanged; what differs is behind it:
+Which engine runs a game is `crates/susanoo-app/src/engine_jni/backend.rs`, a
+pure, unit-tested policy over the build and the run's request
+(`debug.susanoo.backend` on Android, `SUSANOO_BACKEND` on the desktop):
+
+* **release Android build**: the guest, with no switch needed. The native
+engine is not part of it; `debug.susanoo.backend=native` is refused, and a
+release build without a guest refuses to start a game instead of running it
+natively. Nothing falls back silently.
+* **development Android build** (`PROFILE=debug`): the guest by default, and
+the native engine only when the run asks for it explicitly with
+`debug.susanoo.backend=native`. That is the comparison mode for taking the same
+picture on both engines, and a `WASM=0 PROFILE=debug` build (no guest) runs
+nothing until it is asked for. `build-apk.sh` refuses `WASM=0` outside
+`PROFILE=debug`, so a comparison build cannot be packaged as a release.
+* **desktop**: the developer harness, where the native engine stays the
+reference and the guest is opt-in (`SUSANOO_BACKEND=wasm`).
+
+An unknown value is refused on Android; it never falls back to another engine.
+The Kotlin `EngineBridge` ABI is unchanged whichever engine runs: what differs
+is behind it:
 
 * the game's folder is mounted **read-only** at `/game`, the app's run
 directory (`runs/<id>`) writable at `/data` and the game's own saves
@@ -1345,21 +1367,60 @@ What this backend does not do yet, deliberately: the services the engine asks a
 window for (the soft keyboard, fullscreen, keeping the screen on) are the guest's
 own window state, so the host's `nativePollIme`/`nativePollFullscreen`/
 `nativePollKeepScreenOn` answers do not change in a guest run; the companion
-channel and save states are the guest's to wire. The application still ships
-the native engine by default; the guest has no physical-device run recorded,
-only an emulator one (`emulator-5554`, API 35, GLES through ANGLE because the
-emulator's SwiftShader Vulkan crashes the emulator when the app opens its
-device): the test game boots, draws every scene and ends there with
-`SANITY: DONE 36 ok, 2 failed`, its twelve golden frames are pixel-identical to
-the native backend's on the same device, a `KEYCODE_C` reaches the guest's
-`Input` (`SANITY: OK input pressed`), and the guest's 48 kHz stream plays
-through AAudio. `http` fails in a guest by design (`http_host`'s
-`cfg(target_os = "wasi")` branch answers "network unavailable"; the native
-engine passes the same step), and `saves` fails on both backends: the fixture
-writes into `System.data_directory` and then asks `File.file?` for the bare
-name, which the engine resolves through that same directory, so the check finds
-its own write — the game's folder itself is never written (checked on the
-host).
+channel and save states are the guest's to wire.
+
+What the guest has been shown to do on a device (`emulator-5554`, API 35,
+GLES through ANGLE over Mesa llvmpipe, `debug.susanoo.gpu_backend=gl`): with
+no `debug.susanoo.backend` set at all, the test game boots in the guest
+(`engine: this run boots the game in the WASI guest`, `wasm: the guest is …`),
+draws every scene and ends `SANITY: DONE 38 ok, 0 failed`. Its `http` step
+reports the documented offline refusal (`Failed to GET … (network
+unavailable)`), its `saves` step writes into `/save` while `game=.` and the
+game folder stays untouched, and a `KEYCODE_C` reaches the guest's `Input`
+(`SANITY: OK input pressed`). The guest's 48 kHz stream plays through AAudio.
+
+All 17 scene frames under `tests/golden` were regenerated by the guest and by
+a `PROFILE=debug WASM=0` native comparison build on the same device: the two
+sets are **byte-identical** (17/17, `cmp`), so the guest draws exactly what the
+native engine draws. The checked-in goldens themselves are older (0.1.0,
+commit `7ac18b0`) and do not match *either* engine on this line — the same
+per-file error for both, `if_wrapped_tileset` included, after `eca63ec`
+changed when `Bitmap.max_size` is read. That is a pre-existing golden staleness
+on the Android line, not a WASI difference; regenerating them is a separate,
+deliberate renderer decision.
+
+A release APK also refuses `debug.susanoo.backend=native` at run time: the
+session ends with `state FAILED` and the screen shows *the native engine is not
+part of a release Android build; this build runs games in the WASI guest only*
+(`rc -4`, reason polled from the session).
+
+* `http`: the guest has no network by design (`http_host`'s
+`cfg(target_os = "wasi")` branch answers "network unavailable"). The fixture
+does not skip the step: it asserts that documented refusal, so a guest that
+reached the network would fail too. No network access is added to the guest.
+* `saves`: the check measured `File.file?` on a **bare** save name, which the
+save overlay answers from `System.data_directory`, so it found its own write
+and failed on both engines. It now lists the game folder itself before and
+after the writes — `.` for the native engine, the guest's `/game` preopen — and
+fails only if a save name appears there. `Susanoo.guest?` is the one new Ruby
+surface method, used by the fixture to declare the WASI differences a game
+cannot observe.
+
+### The native engine in a release APK
+
+A release Android build contains **no native engine and no native CRuby**. The
+native thread body is left out by `cfg` (`engine_jni.rs`), `start_session`
+refuses every request but the guest (`backend.rs`), and the linker drops the
+unreachable engine with it: in the built libraries (`x86_64` and `arm64-v8a`)
+there are zero `rb_*`/`ruby_init` symbols and no statically linked Ruby
+extension marker, and `build-apk.sh` fails the build if a release APK ever
+carries CRuby again. The guest's Ruby 3.4 is inside the embedded AOT module and
+Ruby archive. What remains is a *build-time* input: `susanoo-app` is one crate
+for both sides, so `runtime/ruby-android/install/<abi>` is still needed to
+compile `susanoo-ruby` for the Android target (rb-sys), even though no byte of
+it ships. Removing that prerequisite is the remaining crate untangling
+(splitting the shared records from the engine runtime behind a feature); it is
+not needed to keep a release APK from running or linking the native CRuby.
 
 `susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as
@@ -1601,7 +1662,7 @@ entry point is panic-safe, and each may be called from any thread.
 
 | Call | Meaning |
 |---|---|
-| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context for the Android audio backend, sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, and answers a session handle (`0` on failure). Ruby is already linked into the library. |
+| `nativeCreate(context: Context, density: Float): Long` | Call first. Initialises `ndk_context` with the application context for the Android audio backend, sets `$HOME` and `$XDG_DATA_HOME` to the app's private storage, and answers a session handle (`0` on failure). The WASI guest and its Ruby archive are embedded in the library. |
 | `nativeStart(handle, gameDir, title): Int` | Prepares the launcher's own `GameLaunch` (`runs/<id>/susanoo-engine.json`, `saves/<name>-<hash>`) and starts the engine on the `engine-jni` thread. `0` accepted, `-1` bad handle, `-2` this session already started, `-3` the engine already ran in this process, `-4` preparation failed (pollable). |
 | `nativeStop` / `nativeDestroy` | Ask the engine to quit (async) / end the session (quits first if needed; safe twice). |
 | `nativePause` / `nativeResume` | Balanced lifecycle halt: one foreground event per background event. |

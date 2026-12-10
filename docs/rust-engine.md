@@ -3,9 +3,13 @@
 Susanoo is an **Android-only** application. Its engine is Rust: the RGSS
 classes, the script runner, the event loop, the frame cycle, the configuration,
 the file system, the bitmap store and the scene records are in this workspace.
-The Ruby VM stays — the games are Ruby scripts — and so does mkxp-z's CRuby 3.1
-fork (`runtime/ruby-android`), the one external dependency in C. There is no C++
-engine, no `libmkxp-z.so`, no `dlopen` and no C ABI.
+A packaged game runs as a WebAssembly module: the engine and its Ruby VM
+(CRuby 3.4 for WASI, `crates/susanoo-guest`) are one WASI reactor that Wasmtime
+runs, with the native renderer, sound card and app data on the Android side.
+mkxp-z's CRuby 3.1 fork (`runtime/ruby-android`) is a build-time input only: a
+release APK contains no native engine and therefore no native CRuby (the
+linker drops it with the `cfg`-excluded native thread). There is no C++ engine,
+no `libmkxp-z.so`, no `dlopen` and no C ABI.
 
 ## What ships and what runs where
 
@@ -17,7 +21,7 @@ engine, no `libmkxp-z.so`, no `dlopen` and no C ABI.
 | On-screen pad, Extra Keys bar, per-game shortcut editor | `android/compose/app/src/main/kotlin/dev/susanoo/app/controls/` | Kotlin model and Compose screens; `GameActivity` routes their input through `GameControls` |
 | Second screen (`Presentation`) | `android/compose/app/src/main/kotlin/dev/susanoo/app/display/` | Shared pixel theme; launcher and boot backdrop, then `GamePanelControls` with shared input, the optional pad and the game's own data (party, bag, dex, money, badges, map) |
 | The engine library: `libsusanoo.so` | `crates/susanoo-app` (JNI session in `engine_jni.rs`, presenting into `main_surface.rs`) and the crates below | Rust, loaded by `GameActivity` through `EngineBridge` |
-| Ruby | `runtime/ruby-android` (CRuby fork, cross-built per ABI) | linked statically into `libsusanoo.so` on Android; the Linux harness uses host Ruby |
+| Ruby | `runtime/ruby-android` (CRuby 3.1 fork, native comparison engine) and the guest's CRuby 3.4 WASI reactor | the guest's Ruby is the runtime of a packaged game and is embedded in the module; CRuby 3.1 is a build-time input (not linked into a release APK) for the development comparison engine; the Linux harness uses host Ruby |
 | MIDI SoundFont | GeneralUser GS from `SUSANOO_SOUNDFONT` | embedded in `libsusanoo.so` on Android; the Linux harness uses a file |
 | Fonts | `runtime/fonts` | Liberation Sans and WenQuanYi Micro Hei, bundled (licence notices: see `NOTICE` and `runtime/fonts/README.md`) |
 | Developer harness | `crates/susanoo-app/examples/run_engine.rs`, `tests/runner/`, `tests/rbsurface/` | headless on the host, no window, no display server; **developer-only, not a product** |
@@ -65,15 +69,19 @@ desktop application were removed by the engine-only cutover.
 built as a libretro core (`libsusanoo_libretro.so`, `docs/libretro.md`) for
 PokeDaisy's PC game screen, with no JNI and software pictures.
 
-The in-development [WASI guest](../crates/susanoo-guest/README.md) compiles
-these same engine modules and RGSS classes into a CRuby reactor. Wasmtime
-runs the reactor and forwards the graphics operations to the native renderer.
-The libretro core runs games through it on demand, and the Android application
-can: `debug.susanoo.backend=wasm` (`SUSANOO_BACKEND=wasm` on the desktop) boots
-a game in the guest behind the unchanged `EngineBridge` ABI
-(`engine_jni/wasm`, `docs/android.md`). The native engine is still the default
-and the verified path, and only a build with an embedded guest bundle (the
-`wasm-host` feature, `WASM=1` in the APK build) can take the option.
+The [WASI guest](../crates/susanoo-guest/README.md) compiles these same
+engine modules and RGSS classes into a CRuby reactor, and it is the Android
+application's runtime: Wasmtime runs the reactor and forwards the graphics
+operations to the native renderer. The libretro core runs games through it, and
+every packaged APK embeds it (`wasm-host`, `WASM=1`, the default). A release
+build starts a game in the guest and nowhere else: `debug.susanoo.backend=native`
+is refused there (`engine_jni/backend.rs`). The native engine is kept as the
+reference for comparisons and is reachable only in a development build
+(`PROFILE=debug`) that names it explicitly. The guest carries Ruby 3.4 as a
+WASM module; the native engine's CRuby 3.1 is still linked into
+`libsusanoo.so` because the two share the crate that defines the RGSS surface,
+not because a release run uses it (see `docs/android.md`, *The native engine in
+a release APK*).
 
 A host that runs the guest itself can play its sound without the guest's own
 mixer being reachable from the callback: `guest_audio` opens a device at the

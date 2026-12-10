@@ -59,7 +59,10 @@ static PREPARED: Mutex<Option<PreparedListing>> = Mutex::new(None);
 /// Validate/rebuild the file listing alongside independent initialization on
 /// the same launch. No listing from an earlier launch or library frame is
 /// trusted, and there is at most one speculative listing in memory.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(
+    any(not(target_os = "android"), not(debug_assertions)),
+    allow(dead_code)
+)]
 pub(crate) fn prepare_while(root: &Path, init: impl FnOnce()) {
     let mut prepared = PREPARED.lock().unwrap_or_else(|p| p.into_inner());
     *prepared = None;

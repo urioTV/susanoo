@@ -1,23 +1,23 @@
-//! The standalone Android engine as a WASI guest: an opt-in backend beside the
-//! native one.
+//! The Android application's game runtime: a WASI guest behind the unchanged
+//! `EngineBridge` ABI.
 //!
 //! The Kotlin ABI does not change. `EngineBridge.nativeCreate`, `nativeStart`,
 //! `nativeSurface`, the `nativeKey`-family input calls, the stage/state/error
 //! polls, `nativePause`/`nativeResume` and `nativeStop` keep their contract;
-//! what changes is what runs behind them: `wasm_host::Session`, the shared WASI
-//! host the libretro core boots through, instead of the native Ruby VM in this
-//! process. The native engine stays the default and is untouched — this backend
-//! is one more value in `start_session`'s choice of thread body, so a build
-//! without the guest, or a process that did not ask for it, runs exactly what
-//! it ran before.
+//! what runs behind them is `wasm_host::Session`, the shared WASI host the
+//! libretro core boots through, instead of the native Ruby VM in this process.
+//! `start_session` picks the thread body per run from `engine_jni/backend.rs`:
+//! a release Android build embeds this guest and runs games only in it, a
+//! development build can name the native engine for comparison.
 //!
-//! # Opting in
+//! # The run's request
 //!
-//! `debug.susanoo.backend=wasm` on Android (`adb shell setprop
-//! debug.susanoo.backend wasm`) or `SUSANOO_BACKEND=wasm` on the desktop, and
-//! only for a build that embeds a guest ([`bundle`], which needs the
-//! `wasm-host` feature and `build.rs`'s two artifacts). Everything else,
-//! including a value nobody knows, keeps the native engine.
+//! The standard APK needs no switch: a release build boots every game in the
+//! guest. `debug.susanoo.backend` (`SUSANOO_BACKEND` on the desktop) can only
+//! reinforce that on Android; `native` is accepted in a `PROFILE=debug`
+//! development build alone, and never as a fallback. A build with the
+//! `wasm-host` feature but no embedded artifacts embeds an empty bundle and
+//! cannot start a game.
 //!
 //! # What this backend owns
 //!
@@ -70,40 +70,10 @@ const DEFAULT_FRAME_RATE: i32 = 40;
 /// How long a parked guest sleeps between looks at the host's queue.
 const PARKED_SLEEP: Duration = Duration::from_millis(8);
 
-/// Whether this run should boot the game as a WASI guest.
-///
-/// The switch is the renderer's own setting helper, so it is one system
-/// property on Android and one environment variable on the desktop
-/// (`debug.susanoo.backend` / `SUSANOO_BACKEND`), like the render mode and the
-/// GPU backend.
-pub(super) fn requested() -> bool {
-    let asked = crate::render::setting("backend")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    match asked.as_str() {
-        "wasm" if bundle::available() => {
-            crate::host::log(&format!(
-                "wasm: the WASI backend was asked for; this build embeds {}",
-                bundle::describe()
-            ));
-            true
-        }
-        "wasm" => {
-            crate::host::log(
-                "wasm: the WASI backend was asked for, but this build embeds no \
-                 guest bundle; keeping the native engine",
-            );
-            false
-        }
-        "" | "native" => false,
-        other => {
-            crate::host::log(&format!(
-                "wasm: unknown backend \"{other}\" (wasm, native); \
-                 keeping the native engine"
-            ));
-            false
-        }
-    }
+/// Whether this build embeds a guest: the only question `start_session` asks
+/// of this backend now that it is the Android application's runtime.
+pub(super) fn available() -> bool {
+    bundle::available()
 }
 
 /// Runs one game as a WASI guest: the start-up, the frame loop and the end,
@@ -149,6 +119,7 @@ fn play(launch: &GameLaunch, settings: &Settings) -> Result<i32, String> {
     // The one trusted guest build: an `include_bytes!` of this build's own
     // artifacts, never a path from the application or the game.
     let artifact = bundle::load().map_err(|error| format!("no WASI guest to boot: {error:#}"))?;
+    crate::host::log(&format!("wasm: the guest is {}", bundle::describe()));
     crate::host::log(&format!(
         "wasm: booting \"{}\" from {}, saves in {}, run directory {}",
         launch.title,

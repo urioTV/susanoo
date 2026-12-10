@@ -2,20 +2,26 @@
 # Builds the Compose application APK with the real engine and, with --install,
 # puts it on the emulator.
 #
-#   nix develop .#default -c ./android/compose/build-apk.sh                    # both ABIs, release
+#   nix develop .#default -c ./android/compose/build-apk.sh                    # both ABIs, release, WASI guest
 #   nix develop .#default -c ./android/compose/build-apk.sh --install          # ... install on emulator
 #   ABIS=x86_64 PROFILE=debug ./android/compose/build-apk.sh --install         # emulator fast path
 #   ABIS=arm64-v8a ./android/compose/build-apk.sh                              # phones only
-#   WASM=1 ABIS=x86_64 ./android/compose/build-apk.sh                          # + embedded WASI guest
+#   WASM=0 PROFILE=debug ABIS=x86_64 ./android/compose/build-apk.sh            # native comparison build
 #
 # This is the regular build entrypoint for the Compose app: Ruby (the mkxp-z
 # fork) for the target ABI, the Rust engine as libsusanoo.so, and Gradle for the
 # Kotlin/Compose shell.
 #
-# What is packed for the engine: lib/<abi>/libsusanoo.so (including the
-# Ruby VM, the default SoundFont and the EngineBridge JNI symbols), the
-# SoundFont licence, and the Kotlin/Compose classes. No javac/d8/
-# aapt2 step of our own: Gradle packages it.
+# What is packed for the engine: lib/<abi>/libsusanoo.so (including the WASI
+# guest, the Ruby VM the guest itself carries, the default SoundFont and the
+# EngineBridge JNI symbols), the SoundFont licence, and the Kotlin/Compose
+# classes. No javac/d8/aapt2 step of our own: Gradle packages it.
+#
+# The application runs games in the WASI guest: every packaged library embeds
+# the guest's AOT module and Ruby archive, and a release build refuses to start
+# a game in the native engine at all (crates/susanoo-app/src/engine_jni/
+# backend.rs). WASM=0 + PROFILE=debug is the development comparison build: it
+# embeds no guest and runs the native engine only when the run asks for it.
 #
 # Environment (all read, none guessed):
 #   ABIS            ABIs to pack, default "x86_64 arm64-v8a" (production);
@@ -24,11 +30,15 @@
 #   API             Android API level for the native build (28)
 #   SERIAL          emulator for --install (emulator-5554; only emulator-* is allowed)
 #   STRIP           STRIP=0 keeps the native symbols
-#   WASM            WASM=0 (default): the native engine, unchanged. WASM=1 also
-#                   builds the WASI guest (crates/susanoo-guest/build-artifacts.sh),
-#                   embeds its AOT module and the Ruby stdlib into each
-#                   libsusanoo.so (feature `wasm-host`, build.rs), and checks
-#                   that the library carries them. Packaging only: nothing runs.
+#   WASM            WASM=1 (default): also builds the WASI guest
+#                   (crates/susanoo-guest/build-artifacts.sh), embeds its AOT
+#                   module and the Ruby archive into each libsusanoo.so
+#                   (feature `wasm-host`, build.rs), and checks that the
+#                   library carries them. The standard APK is a WASI host.
+#                   WASM=0 is the development comparison build and is refused
+#                   unless PROFILE=debug: it embeds no guest, runs the native
+#                   engine only when debug.susanoo.backend=native asks for it,
+#                   and cannot be packaged as a release.
 #                   GUEST_ROOT (default target/wasm-guest) holds the guest build.
 #   BUILD_RUBY      BUILD_RUBY=0 refuses to build a missing Ruby instead of building it
 #   CARGO_TARGET_DIR  cargo's target directory (default: android/compose/out/target)
@@ -59,7 +69,7 @@ STRIP="${STRIP:-1}"
 BUILD_RUBY="${BUILD_RUBY:-1}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/target}"
 SIGNING="${SIGNING:-debug}"
-WASM="${WASM:-0}"
+WASM="${WASM:-1}"
 case "$WASM" in
   0 | 1) ;;
   *)
@@ -67,6 +77,11 @@ case "$WASM" in
     exit 2
     ;;
 esac
+# The native engine is a development comparison, never a packaged fallback.
+if [ "$WASM" = 0 ] && [ "$PROFILE" != debug ]; then
+  echo "WASM=0 is the development comparison build: use PROFILE=debug (the standard APK embeds the WASI guest, WASM=1)" >&2
+  exit 2
+fi
 case "$SIGNING" in
   debug | release) ;;
   *)
@@ -239,9 +254,22 @@ for abi in $ABIS; do
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo.so"
   [ -f "$built" ] || fail "cargo produced no $built"
-  # The static Ruby must carry its encodings and extensions (build.sh `static`):
-  # without them a game has no Encoding::UTF_8 and no `require "zlib"`.
-  grep -aq 'cgi/escape.so' "$built" || fail "$built has no statically linked Ruby extensions: run runtime/ruby-android/build.sh static"
+  # The native engine needs mkxp-z's statically linked Ruby (its encodings and
+  # extensions); a build that can run it must carry them. The standard release
+  # APK runs the WASI guest and has no native engine: the linker drops CRuby
+  # with the unreachable engine, and shipping it again would mean a native game
+  # runtime came back. Both directions are checked, so neither can regress
+  # quietly.
+  if [ "$WASM" = 1 ] && [ "$PROFILE" = release ]; then
+    if grep -aq 'cgi/escape.so' "$built"; then
+      fail "$built carries the native CRuby; a release APK runs games in the WASI guest only (engine_jni/backend.rs)"
+    fi
+    printf '    %s: guest only; no native engine or CRuby in the library\n' "$abi"
+  elif grep -aq 'cgi/escape.so' "$built"; then
+    printf '    %s: native engine linked (CRuby extensions inside)\n' "$abi"
+  else
+    fail "$built has no statically linked Ruby extensions: run runtime/ruby-android/build.sh static"
+  fi
   dest="$OUT/lib/$abi"
   mkdir -p "$dest"
   cp "$built" "$dest/libsusanoo.so"

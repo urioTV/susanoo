@@ -20,8 +20,8 @@ include!(concat!(env!("OUT_DIR"), "/susanoo_wasm_bundle.rs"));
 /// Whether this build embeds a guest at all.
 ///
 /// A `wasm-host` build without `SUSANOO_GUEST_AOT`/`SUSANOO_GUEST_STDLIB` (a
-/// plain feature check, the desktop gates) embeds two empty files, and the
-/// native engine stays the only backend.
+/// plain feature check, the desktop gates) embeds two empty files; such a build
+/// starts no game at all on Android (`engine_jni/backend.rs`).
 pub(super) fn available() -> bool {
     SUSANOO_GUEST_BUNDLED && Artifact::available(SUSANOO_GUEST_AOT, SUSANOO_GUEST_STDLIB)
 }
