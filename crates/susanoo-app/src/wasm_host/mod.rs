@@ -20,9 +20,9 @@
 //!    host's own data root) for the pinned Ruby tree.
 //! 4. [`Session::boot`] with the mounts, the settings path and the engine's
 //!    command line.
-//! 5. Per frame: [`Game::step`], [`Game::key`], [`Game::mix`], [`Game::size`],
-//!    [`Game::frame_rate`]; [`Game::reset`] for the game's own reset, and
-//!    [`Game::save_state`]/[`Game::restore_state`] (or [`Session::reboot`])
+//! 5. Per frame: [`Game::step`], [`Game::key`], [`Game::event`], [`Game::mix`],
+//!    [`Game::size`], [`Game::frame_rate`]; [`Game::reset`] for the game's own
+//!    reset, and [`Game::save_state`]/[`Game::restore_state`] (or [`Session::reboot`])
 //!    for states. The picture, the devices, the audio output and every
 //!    platform service stay the host's.
 
@@ -51,6 +51,8 @@ use wasmtime::{
 };
 use wasmtime_wasi::preview1::{self, WasiP1Ctx};
 use wasmtime_wasi::{DirPerms, FilePerms, HostMonotonicClock, WasiCtxBuilder};
+
+use crate::events::{Event, codec};
 
 /// The guest's linear memory, and with it the largest save state: RPG Maker
 /// games keep their bitmaps and caches in it, and a large Essentials game
@@ -115,6 +117,11 @@ pub struct Game {
     memory: Memory,
     step: TypedFunc<(), i32>,
     key: TypedFunc<(i32, i32), ()>,
+    /// `susanoo_guest_event_v1`. Optional: a module built before it was
+    /// exported has no such export, and keeps working with [`Game::key`].
+    event: Option<TypedFunc<(u32, u32), i32>>,
+    alloc: TypedFunc<u32, u32>,
+    free: TypedFunc<(u32, u32), ()>,
     audio: TypedFunc<(u32, u32), ()>,
     audio_ptr: u32,
     screen_ptr: u32,
@@ -234,6 +241,12 @@ impl Game {
         let mut game = Self {
             step: instance.get_typed_func(&mut store, "susanoo_guest_step")?,
             key: instance.get_typed_func(&mut store, "susanoo_guest_key")?,
+            event: match instance.get_func(&mut store, "susanoo_guest_event_v1") {
+                Some(event) => Some(event.typed(&store)?),
+                None => None,
+            },
+            alloc,
+            free,
             audio: instance.get_typed_func(&mut store, "susanoo_guest_audio")?,
             size: instance.get_typed_func(&mut store, "susanoo_guest_screen_size")?,
             rate: instance.get_typed_func(&mut store, "susanoo_guest_frame_rate")?,
@@ -279,6 +292,39 @@ impl Game {
     pub fn key(&mut self, scancode: i32, pressed: bool) -> Result<()> {
         self.key
             .call(&mut self.store, (scancode, i32::from(pressed)))
+    }
+
+    /// Whether the module exports `susanoo_guest_event_v1`. A module without
+    /// it still runs; [`Game::event`] refuses with an error for it.
+    pub fn supports_event(&self) -> bool {
+        self.event.is_some()
+    }
+
+    /// Delivers one native event for the game's next frame: the event is
+    /// encoded as a version 1 message (`events/codec.rs`), copied into the
+    /// module's memory and handed to `susanoo_guest_event_v1`. Call it between
+    /// two [`Game::step`]s, as [`Game::key`].
+    pub fn event(&mut self, event: &Event, modifiers: u32) -> Result<()> {
+        let Some(deliver) = &self.event else {
+            return Err(wasmtime::Error::msg(
+                "guest module has no susanoo_guest_event_v1 export (built before event \
+                 delivery existed): rebuild the guest to deliver this event",
+            ));
+        };
+        let message = codec::encode(event, modifiers)
+            .map_err(|error| wasmtime::Error::msg(format!("event not sent: {error}")))?;
+        let len: u32 = message.len().try_into()?;
+        let ptr = self.alloc.call(&mut self.store, len)?;
+        self.memory.write(&mut self.store, ptr as usize, &message)?;
+        let code = deliver.call(&mut self.store, (ptr, len));
+        self.free.call(&mut self.store, (ptr, len))?;
+        match code? {
+            0 => Ok(()),
+            code => Err(wasmtime::Error::msg(format!(
+                "guest refused event: {}",
+                refusal(code)
+            ))),
+        }
     }
 
     /// Runs one frame. `false` marks a clean exit, not a trap or script error.
@@ -404,5 +450,18 @@ impl Game {
             *sample = f32::from_le_bytes(*bytes);
         }
         Ok(())
+    }
+}
+
+/// What a guest's refusal code means (`guest.rs`'s `EVENT_*` results, which
+/// this host cannot import: that module is the WASI side only).
+fn refusal(code: i32) -> &'static str {
+    match code {
+        -1 => "malformed event message",
+        -2 => "unsupported event message version",
+        -3 => "event cannot be delivered to a guest (background transition)",
+        -4 => "no game is running",
+        -5 => "the guest's event export panicked",
+        _ => "unknown refusal code",
     }
 }

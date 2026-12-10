@@ -132,7 +132,8 @@ LINK_FLAGS=(
   -Wl,--wrap=rb_wasm_try_catch_init
 )
 for symbol in susanoo_guest_alloc susanoo_guest_free susanoo_guest_argument \
-  susanoo_guest_preload susanoo_guest_boot susanoo_guest_step susanoo_guest_key susanoo_guest_audio \
+  susanoo_guest_preload susanoo_guest_boot susanoo_guest_step susanoo_guest_key susanoo_guest_event_v1 \
+  susanoo_guest_audio \
   susanoo_guest_frame_rate susanoo_guest_screen_size susanoo_guest_reset \
   susanoo_guest_status_ptr susanoo_guest_status_len susanoo_guest_can_snapshot; do
   LINK_FLAGS+=("-Wl,--export=$symbol")
