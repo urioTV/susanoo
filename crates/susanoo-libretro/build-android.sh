@@ -23,9 +23,13 @@
 #   WASM_RUNTIME    kept for old invocations; every build bundles the WASI
 #                   engine now, so only 1 (the default) is accepted
 #
-# Ruby is the engine's mkxp-z fork for the target ABI (runtime/ruby-android);
-# it is linked statically, as in the APK. The host Ruby only reads the target's
-# rbconfig (the same wrapper android/compose/build-apk.sh makes).
+# Ruby is the engine's mkxp-z fork for the target ABI (runtime/ruby-android),
+# and it is a *build-time* input only: no code in the core reaches the native
+# engine, so the linker drops CRuby (no byte of it ships — the same as a release
+# APK, docs/android.md's "The native engine in a release APK"), and the Ruby a
+# game runs on is the one inside the embedded WASI guest. The host Ruby only
+# reads the target's rbconfig (the same wrapper android/compose/build-apk.sh
+# makes).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -98,6 +102,10 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
   [ "$tag" = artifact ] || continue
   export SUSANOO_GUEST_AOT="$aot"
   export SUSANOO_GUEST_STDLIB="$stdlib"
+  # The guest is this core's only game runtime: both artifacts are embedded
+  # byte for byte below, so an empty one is a core that cannot boot a game.
+  [ -s "$SUSANOO_GUEST_AOT" ] && [ -s "$SUSANOO_GUEST_STDLIB" ] ||
+    fail "no WASI guest artifacts for $abi (see crates/susanoo-guest/build-artifacts.sh)"
   rbconfig="$(ruby_rbconfig "$abi")"
   [ -n "$rbconfig" ] || fail "no Ruby for $abi: run 'ABI=$abi runtime/ruby-android/build.sh all'"
   target_os="$(sed -n 's/^ *CONFIG\["target_os"\] = "\([^"]*\)".*/\1/p' "$rbconfig" | head -1)"
@@ -129,9 +137,35 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo_libretro.so"
   [ -f "$built" ] || fail "cargo produced no $built"
-  # The static Ruby must carry its encodings and extensions (build.sh `static`):
-  # without them a game has no Encoding::UTF_8 and no `require "zlib"`.
-  grep -aq 'cgi/escape.so' "$built" || fail "$built has no statically linked Ruby extensions: run runtime/ruby-android/build.sh static"
+  # This core has one game runtime, the WASI guest (`wasm-runtime` is the only
+  # mode), and no code in it reaches the native engine: the linker drops CRuby
+  # and the static archive's extension table with it. An artifact that carries
+  # the marker therefore has a native runtime back, which this core does not
+  # drive — the same guard android/compose/build-apk.sh applies to the release
+  # APK, so it cannot regress quietly.
+  if grep -aq 'cgi/escape.so' "$built"; then
+    fail "$built links the native CRuby; the core runs games in the WASI guest only"
+  fi
+  # What the core must carry instead is the guest itself, as the bytes this
+  # build embedded: this ABI's AOT module and the pinned Ruby standard library
+  # (`include_bytes!` in susanoo-app's build.rs, empty when the inputs were not
+  # set). Only the data can say so — the release profile has already stripped
+  # the symbol table, and a size would not tell the guest from anything else.
+  if ! python3 - "$built" "$SUSANOO_GUEST_AOT" "$SUSANOO_GUEST_STDLIB" <<'PY'; then
+import sys
+
+library = open(sys.argv[1], "rb").read()
+for name, path in (("AOT module", sys.argv[2]), ("stdlib", sys.argv[3])):
+    data = open(path, "rb").read()
+    if not data or data not in library:
+        sys.exit(f"the {name} ({path}) is not embedded in {sys.argv[1]}")
+PY
+    fail "$abi $built does not embed the WASI guest (AOT $SUSANOO_GUEST_AOT, stdlib $SUSANOO_GUEST_STDLIB)"
+  fi
+  printf '    %s: guest only; no native CRuby in the library\n' "$abi"
+  printf '    %s: WASI guest embedded (AOT %s MiB, stdlib %s MiB)\n' "$abi" \
+    "$(( $(stat -c %s "$SUSANOO_GUEST_AOT") / 1048576 ))" \
+    "$(( $(stat -c %s "$SUSANOO_GUEST_STDLIB") / 1048576 ))"
   dest="$OUT/$abi"
   mkdir -p "$dest"
   cp "$built" "$dest/libsusanoo_libretro.so"
@@ -147,7 +181,8 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
   [ "$count" -ge 24 ] || fail "$abi exports only $count retro_* symbols"
 
   # Only Android system libraries may be needed: the core is loaded from the
-  # app's own native library folder and ships nothing else. Ruby is static.
+  # app's own native library folder and ships nothing else. No Ruby library is
+  # needed: the game's Ruby is inside the embedded guest.
   needed="$("$READELF" -d "$dest/libsusanoo_libretro.so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
   for lib in $needed; do
     case "$lib" in

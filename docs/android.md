@@ -1422,6 +1422,12 @@ it ships. Removing that prerequisite is the remaining crate untangling
 (splitting the shared records from the engine runtime behind a feature); it is
 not needed to keep a release APK from running or linking the native CRuby.
 
+The libretro core (`crates/susanoo-libretro/build-android.sh`) is in the same
+position and makes the same two checks on `libsusanoo_libretro.so`: the CRuby
+extension marker must be absent, and this ABI's AOT module and Ruby archive must
+be embedded byte for byte (`docs/libretro.md`, *The game runs as a WASM
+module*).
+
 `susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, and writes

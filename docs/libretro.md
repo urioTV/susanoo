@@ -27,9 +27,13 @@ the companion mailbox remain native.
 
 There is no other game runtime: `retro_load_game` boots the guest and refuses
 the game when the core has no module (a build without
-`SUSANOO_GUEST_AOT`/`SUSANOO_GUEST_STDLIB`). The host library still links
-mkxp-z's native CRuby because it shares the engine crate the guest is built
-from; no game code runs in it.
+`SUSANOO_GUEST_AOT`/`SUSANOO_GUEST_STDLIB`). The core links **no native
+CRuby**: no code in it reaches the native engine, so the linker drops CRuby and
+the static archive's extension table with it, and the Ruby a game runs on is the
+guest's — the same as a release APK (`docs/android.md`, *The native engine in a
+release APK*). `build-android.sh` enforces both halves: the artifact must not
+carry the CRuby extension marker, and it must embed this ABI's AOT module and
+the Ruby standard library byte for byte.
 
 The game is mounted read-only and the frontend's existing save directory is
 mounted at `/save`. Regular saves use that directory.
@@ -74,8 +78,14 @@ nix develop .#rust --option builders '' -c cargo build -p susanoo-libretro --rel
 # target/release/libsusanoo_libretro.so
 ```
 
-The host artifact links the host Ruby of `runtime/ruby-host` (the desktop
-harness's Ruby), so it needs that build once: `runtime/ruby-host/build.sh all`.
+The host build needs the host Ruby of `runtime/ruby-host` (the desktop
+harness's Ruby) once: `runtime/ruby-host/build.sh all`. It is a **build-time**
+input for `susanoo-ruby` (rb-sys), not a linked runtime: the desktop library
+carries no native CRuby either. A desktop core that should run a game needs the
+WASI guest embedded, exactly as on Android — the AOT module for the host triple
+and the Ruby archive from `crates/susanoo-guest/build-artifacts.sh
+x86_64-unknown-linux-gnu`, passed as `SUSANOO_GUEST_AOT` and
+`SUSANOO_GUEST_STDLIB`; without them `retro_load_game` refuses the game.
 
 Android (the PokeDaisy artifact), both ABIs:
 
@@ -87,9 +97,12 @@ nix develop .#default --option builders '' -c ./crates/susanoo-libretro/build-an
 
 `ABIS=x86_64` builds one ABI; `API` (default 28) and `PROFILE` (default
 `release`) are the same knobs as `android/compose/build-apk.sh`. Ruby for the
-target ABI is `runtime/ruby-android/install/<abi>` and is linked **statically**
-(as in the APK), so the core needs no other Susanoo library beside it. The
-script refuses an artifact that does not export every entry point, that needs a
+target ABI, `runtime/ruby-android/install/<abi>`, is a **build-time** input
+only: `susanoo-app` is one crate for both sides, so `susanoo-ruby` (rb-sys) is
+compiled for the target, and no byte of it ships. The core needs no other
+Susanoo library beside it. The script refuses an artifact that links the native
+CRuby, that does not embed this ABI's WASI guest (the AOT module and the Ruby
+archive, byte for byte), that does not export every entry point, that needs a
 non-system shared library, or that lost the companion ABI (below).
 
 Installing into PokeDaisy is PokeDaisy's build step, not this repository's: the
