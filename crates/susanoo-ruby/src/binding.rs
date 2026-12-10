@@ -764,6 +764,14 @@ pub fn int_of(ruby: &Ruby, value: Value, position: usize) -> Result<i32, Error> 
 /// `NUM2INT`: a Ruby value as a C int, with Ruby's own conversion errors.
 pub fn num2int(value: Value) -> Result<i32, Error> {
     let raw = value.as_raw();
+    // In-range immediate integers cannot raise or call Ruby. In particular,
+    // tile lookups do three of these per tile; on WASI each rb_protect would
+    // capture and rewind the Asyncify stack even for a plain integer.
+    if raw & 1 == 1
+        && let Ok(n) = i32::try_from(fixnum_value(value))
+    {
+        return Ok(n);
+    }
     let n = protect_raw(|| unsafe { rb_sys::rb_num2int(raw) as VALUE })?;
     Ok(n.as_raw() as i64 as i32)
 }

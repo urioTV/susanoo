@@ -1048,6 +1048,23 @@ fn the_classes_behave_as_the_cpp_did() {
     assert_eq!(raised(ruby, "Table.new(1)"), "ok");
     assert_eq!(ruby.eval::<i64>("Table.new(1, 2, 3).xsize").unwrap(), 1);
 
+    // `Table#[]` reads its indices with NUM2INT: a Float truncates and an object with `to_int` is asked, exactly as
+    // before the immediate-integer shortcut (a plain Fixnum must not skip the coercion of anything else).
+    assert_eq!(
+        raised(
+            ruby,
+            "t = Table.new(4, 4); t[2, 1] = 9; \
+             o = Object.new; def o.to_int; 2; end; \
+             raise 'float' unless t[2.9, 1.9] == t[2, 1]; \
+             raise 'to_int' unless t[o, 1] == t[2, 1]"
+        ),
+        "ok"
+    );
+    assert_eq!(
+        raised(ruby, "Table.new(2, 2)[Object.new, 0]"),
+        "TypeError: no implicit conversion of Object into Integer"
+    );
+
     // Marshal: the argument, then the form.
     assert_eq!(
         raised(ruby, "Color._load(1)"),
