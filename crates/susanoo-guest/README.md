@@ -68,6 +68,14 @@ on CRuby/WASI, suspending the game's fiber at the frame boundary under a Ruby
 wrapper method leaks about 80 bytes of machine stack per frame, and the game
 ends with `SystemStackError` after roughly 3800 frames.
 
+`check-jumps.sh <wasm> <ruby-usr>` runs 600 frames of `break`, `throw` and
+rescued exceptions out of blocks and fails if the guest's linear memory grows
+by more than 16 MiB. The pinned ruby.wasm archive leaks the 24 KiB heap jump
+buffer of every VM tag that `vm_exec_handle_exception` pops
+(`ruby-vm-tag-jmpbuf.patch`; `build-guest.sh` links a patched `vm.c` in place
+of the archive's): Infinite Fusion's map leaked ~250 KiB a frame and the guest
+trapped in `dlmalloc` (or raised `NoMemoryError`) after a few minutes.
+
 This path is not yet a replacement for the shipped native runtime. JNI,
 platform parity and the public libretro save-state ABI are still in development.
 

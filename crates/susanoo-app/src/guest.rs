@@ -128,6 +128,20 @@ fn stack_pointer() -> i64 {
     unsafe { rb_wasm_get_stack_pointer() as usize as i64 }
 }
 
+/// `Susanoo::Guest.__memory_size`: the guest's linear memory in bytes, for the
+/// tests that prove the heap does not grow (a VM tag's jump buffer used to
+/// leak on every `break` out of a block).
+fn memory_size() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (core::arch::wasm32::memory_size(0) * 65536) as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0
+    }
+}
+
 /// `Susanoo::Guest.__run_scripts`: the game, on its fiber.
 fn run_scripts_entry() {
     // SAFETY: called by Ruby on the VM's (only) thread.
@@ -174,6 +188,7 @@ unsafe extern "C" fn boot_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
         let guest = guest_module(ruby)?;
         guest.define_singleton_method("__run_scripts", function!(run_scripts_entry, 0))?;
         guest.define_singleton_method("__stack_pointer", function!(stack_pointer, 0))?;
+        guest.define_singleton_method("__memory_size", function!(memory_size, 0))?;
         guest.funcall::<_, _, Value>("start", ())?;
         Ok(())
     })();

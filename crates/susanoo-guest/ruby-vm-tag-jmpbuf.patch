@@ -1,0 +1,16 @@
+--- a/vm.c
++++ b/vm.c
+@@ -2829,7 +2829,12 @@
+             if (VM_FRAME_FINISHED_P(ec->cfp)) {
+                 rb_vm_pop_frame(ec);
+                 ec->errinfo = (VALUE)err;
+-                ec->tag = ec->tag->prev;
++                /* This vm_exec's tag is popped here and its EC_POP_TAG never
++                 * runs: release the tag's jump buffer, heap-allocated on
++                 * WASI (rb_vm_tag_jmpbuf_init), before jumping past it. */
++                struct rb_vm_tag *popped = ec->tag;
++                ec->tag = popped->prev;
++                rb_vm_tag_jmpbuf_deinit(&popped->buf);
+                 EC_JUMP_TAG(ec, state);
+             }
+             else {

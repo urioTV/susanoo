@@ -72,10 +72,14 @@ prepare() {
     say "extracting $WASI_SDK_TARBALL"
     tar xzf "$GUEST_ROOT/download/$WASI_SDK_TARBALL" -C "$GUEST_ROOT"
   fi
-  if [ ! -f "$GUEST_ROOT/ruby-3.4.1/ext/digest/sha2/sha2init.c" ]; then
+  # The whole source tree: the extensions above, and vm.c with its headers
+  # for the patched VM object below. Re-extracted when vm.c is missing, so the
+  # patch always applies to pristine upstream source.
+  if [ ! -f "$GUEST_ROOT/ruby-3.4.1/vm.c.upstream" ]; then
     fetch "https://cache.ruby-lang.org/pub/ruby/3.4/$RUBY_SOURCE" "$RUBY_SOURCE" "$RUBY_SOURCE_SHA256"
-    tar xzf "$GUEST_ROOT/download/$RUBY_SOURCE" -C "$GUEST_ROOT" \
-      ruby-3.4.1/ext/{zlib,digest,json}
+    rm -rf "$GUEST_ROOT/ruby-3.4.1"
+    tar xzf "$GUEST_ROOT/download/$RUBY_SOURCE" -C "$GUEST_ROOT"
+    cp "$GUEST_ROOT/ruby-3.4.1/vm.c" "$GUEST_ROOT/ruby-3.4.1/vm.c.upstream"
   fi
   if [ ! -f "$GUEST_ROOT/zlib-1.3.2/zlib.h" ]; then
     fetch "https://zlib.net/fossils/$ZLIB_SOURCE" "$ZLIB_SOURCE" "$ZLIB_SOURCE_SHA256"
@@ -163,6 +167,27 @@ done
   -DHAVE_TYPE_Z_CRC_T -DHAVE_ZLIB_SIZE_T_FUNCS \
   -c "$GUEST_ROOT/ruby-3.4.1/ext/zlib/zlib.c" -o "$OUT/ruby-zlib.o"
 
+# vm.c with ruby-vm-tag-jmpbuf.patch: on WASI every VM tag's jump buffer is a
+# 24 KiB heap block, and a break, throw or exception that leaves a `vm_exec`
+# through its handler popped the tag without freeing it. Essentials games do
+# that on every frame (Infinite Fusion's map leaks ~250 KiB a frame and traps
+# once the heap is exhausted). Built with the flags of the pinned archive's
+# own vm.o (`rbconfig.rb`, plus ruby.wasm's 24 KiB Asyncify buffers, which
+# `rbconfig.rb` does not record: a different `rb_wasm_jmp_buf` corrupts the
+# heap at boot), the object replaces the archive member: it is linked before
+# libruby-static.a and defines every symbol that member does.
+say "building the patched CRuby VM (vm.c)"
+RUBY_SRC="$GUEST_ROOT/ruby-3.4.1"
+cp "$RUBY_SRC/vm.c.upstream" "$RUBY_SRC/vm.c"
+patch -s -d "$RUBY_SRC" -p1 < "$HERE/ruby-vm-tag-jmpbuf.patch"
+# The tarball ships the probes as a dummy header; the archive was built with it.
+cp "$RUBY_SRC/probes.dmyh" "$RUBY_SRC/probes.h"
+"$WASI_SDK/bin/clang" -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fdeclspec -O3 -fno-fast-math -g -w \
+  -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_PROCESS_CLOCKS \
+  -DWASM_SETJMP_STACK_BUFFER_SIZE=24576 -DWASM_FIBER_STACK_BUFFER_SIZE=24576 \
+  -DRUBY_EXPORT -I"$RUBY_SRC" -I"$RBCONFIG_rubyarchhdrdir" -I"$RUBY_SRC/include" \
+  -c "$RUBY_SRC/vm.c" -o "$OUT/ruby-vm.o"
+
 say "building Ruby's Digest and JSON extensions"
 EXT="$GUEST_ROOT/ruby-3.4.1/ext"
 EXT_OBJECTS=()
@@ -186,6 +211,7 @@ say "linking $RAW"
 # before Asyncify breaks the rewinds, so the link sees only the SDK.
 PATH="$WASI_SDK/bin" "$WASI_SDK/bin/clang" "${LINK_FLAGS[@]}" -o "$RAW" \
   "$HERE/threads.c" "$HERE/extensions.c" "$HERE/descriptors.c" "$HERE/setjmp_fix.c" "$ARCHIVE" "$OUT/ruby-zlib.o" \
+  "$OUT/ruby-vm.o" \
   "$RUBY_PREFIX/lib/libruby-static.a" "${ZLIB_OBJECTS[@]}" "${EXT_OBJECTS[@]}" \
   -lwasi-emulated-mman -lwasi-emulated-signal -lwasi-emulated-getpid \
   -lwasi-emulated-process-clocks -lm 1>&2
