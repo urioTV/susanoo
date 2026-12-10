@@ -1353,10 +1353,13 @@ device): the test game boots, draws every scene and ends there with
 `SANITY: DONE 36 ok, 2 failed`, its twelve golden frames are pixel-identical to
 the native backend's on the same device, a `KEYCODE_C` reaches the guest's
 `Input` (`SANITY: OK input pressed`), and the guest's 48 kHz stream plays
-through AAudio. The two failures are the guest's own: `HTTPLite` has no
-network behind it, and a script's relative `File` write lands in `/save`
-rather than in the read-only `/game` (the game's folder itself stays
-untouched — the check's name is what the guest's file layer bends).
+through AAudio. `http` fails in a guest by design (`http_host`'s
+`cfg(target_os = "wasi")` branch answers "network unavailable"; the native
+engine passes the same step), and `saves` fails on both backends: the fixture
+writes into `System.data_directory` and then asks `File.file?` for the bare
+name, which the engine resolves through that same directory, so the check finds
+its own write — the game's folder itself is never written (checked on the
+host).
 
 `susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as
