@@ -1,3 +1,5 @@
+# sentinel: RUNNER: end names
+# wasm-error: boom
 # A section raises and nothing rescues it: the runner prints the backtrace line
 # and then asks for a message box. The box is the host application's now (the
 # engine has no dialog of its own), so on this headless host the engine logs

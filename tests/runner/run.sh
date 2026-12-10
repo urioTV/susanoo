@@ -39,6 +39,12 @@ command -v "$ruby_bin" >/dev/null || die "no ruby to build the fixture with"
 # file fails before an engine is started.
 sentinel="$(sed -n 's/^# sentinel: //p' "$case_file" | head -1)"
 hang="$(sed -n 's/^# expect-hang: //p' "$case_file" | head -1)"
+# `# wasm-error: <message>`: a section raises. The native run shows the box and
+# exits 0; the WASI guest hands the exception to its stepping host (Game::step,
+# which owns the UI and the exit status), so that run must end with status 1 and
+# the guest's own `Error: guest step: the script runner: <message>` line. The
+# dump is checked against the baseline either way.
+wasm_error="$(sed -n 's/^# wasm-error: //p' "$case_file" | head -1)"
 limit="${RUNNER_TIMEOUT:-30}"
 [[ -n $hang ]] && limit="${RUNNER_TIMEOUT:-10}"
 
@@ -68,8 +74,28 @@ printf '%s\n' '[Game]' 'Library=RGSS104E.dll' 'Scripts=Data\Scripts.rxdata' \
 export XDG_DATA_HOME="$work/data"
 mkdir -p "$XDG_DATA_HOME"
 
-example="$ROOT/target/debug/examples/run_engine"
-[[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_engine"
+# RUNNER_HOST picks the engine that runs the fixture: `wasm` (the default) is
+# the shared WASI guest, booted the way the libretro core boots it
+# (run_guest's `run` form: Artifact, EngineConfig, Session); `native` is the
+# native engine (run_engine), kept as the reference for comparisons.
+host="${RUNNER_HOST:-wasm}"
+case "$host" in
+  wasm)
+    example="$ROOT/target/debug/examples/run_guest"
+    [[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_guest --features wasm-compiler"
+    aot="${SUSANOO_GUEST_AOT:-$ROOT/target/wasm-guest/out/aot/x86_64-unknown-linux-gnu/susanoo.cwasm}"
+    stdlib="${SUSANOO_GUEST_STDLIB:-$ROOT/target/wasm-guest/out/stdlib.tar.gz}"
+    [[ -f $aot && -f $stdlib ]] \
+      || die "no WASI bundle ($aot, $stdlib): crates/susanoo-guest/build-artifacts.sh x86_64-unknown-linux-gnu"
+    marker="guest exited with status 0"
+    ;;
+  native)
+    example="$ROOT/target/debug/examples/run_engine"
+    [[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_engine"
+    marker="engine exited with status 0"
+    ;;
+  *) die "RUNNER_HOST must be wasm or native, not '$host'" ;;
+esac
 
 # `run_engine` returns SUCCESS whatever the engine's status, so the status is
 # read from its own line in the log as well as from this process.
@@ -88,10 +114,15 @@ watcher=
 # devshell (vulkan-validation-layers 1.4.363) crashes while it parses the bitmap
 # blend pipeline's SPIR-V, which is the layer's bug and not something a runner
 # case tests. A caller can still turn it back on with WGPU_VALIDATION=1.
+if [[ $host == wasm ]]; then
+  engine_cmd=("$example" run "$aot" "$stdlib" "$game" "$XDG_DATA_HOME")
+else
+  engine_cmd=("$example" "$game")
+fi
 SUSANOO_RENDER="${SUSANOO_RENDER:-shadow}" \
   LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/run/opengl-driver/lib" \
   WGPU_VALIDATION="${WGPU_VALIDATION:-0}" \
-  "$example" "$game" >"$raw" 2>&1 &
+  "${engine_cmd[@]}" >"$raw" 2>&1 &
 engine_pid=$!
 ( sleep "$limit"; : >"$timed_out"; kill -KILL "$engine_pid" 2>/dev/null ) &
 watcher=$!
@@ -106,14 +137,23 @@ if [[ -n ${RUNNER_KEEP_RAW:-} ]]; then cp "$raw" "$out.raw"; fi
 # What comes back: the fixture's own lines, the backtrace line the runner prints
 # with Debug() when a section raises, and the beginning of the message it puts in
 # the box (whose text is cut at 31 bytes, MkxpzEvent::text being char[32]).
-grep -oE "RUNNER: .*|Script '[^']*' line [0-9]+.*|^[^ ].*:[0-9]+:in \`.*|^[[:space:]]+from .*" "$raw" \
+# The backtrace line is quoted `name' by Ruby 3.1 (the native engine) and 'name'
+# by Ruby 3.4 (the WASI guest): both are the Debug() line, and both are kept.
+grep -oE "RUNNER: .*|Script '[^']*' line [0-9]+.*|^[^ ].*:[0-9]+:in [\`'].*|^[[:space:]]+from .*" "$raw" \
   | sed -e 's/\r$//' -e 's/[[:space:]]*$//' > "$out"
 dumped=$?
 
 # The engine hangs when it has to show a message box: EventThread::showMessageBox
 # waits on msgBoxDone, which nothing sets. A case that expects that declares it;
 # every other run must end on its own, and a timeout is a failure, not a result.
-if [[ -n $hang ]]; then
+if [[ $host == wasm && -n $wasm_error ]]; then
+  [[ -e $timed_out ]] && die "$name did not finish within ${limit}s (see $raw)"
+  [[ $status -ne 0 ]] \
+    || die "$name: expected the guest to end with its script error, it exited with 0"
+  grep -qxF "Error: guest step: the script runner: $wasm_error" "$raw" \
+    || { echo "run.sh: $name: the guest did not report '$wasm_error'; tail of the log:" >&2
+         tail -25 "$raw" >&2; exit 1; }
+elif [[ -n $hang ]]; then
   [[ -e $timed_out ]] \
     || die "$name: expected the run to end in the message box, it exited with $status instead (see $raw)"
 else
@@ -127,8 +167,8 @@ else
     tail -25 "$raw" >&2
     exit 1
   fi
-  grep -qx "engine exited with status 0" "$raw" \
-    || { echo "run.sh: $name: the engine did not exit cleanly; tail of the log:" >&2
+  grep -qx "$marker" "$raw" \
+    || { echo "run.sh: $name: the engine did not exit cleanly ($marker); tail of the log:" >&2
          tail -25 "$raw" >&2; exit 1; }
 fi
 

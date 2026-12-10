@@ -45,9 +45,29 @@ fi
 XDG="$(mktemp -d)"
 trap 'rm -rf "$XDG"' EXIT
 
+# SURFACE_HOST picks the engine: `wasm` (the default) is the shared WASI guest,
+# booted through run_guest's `run` form (the libretro core's own bundle and
+# session); `native` is the native engine (run_engine), the reference kept for
+# comparisons. Both print the same SURFACE lines.
+host="${SURFACE_HOST:-wasm}"
+case "$host" in
+  wasm)
+    timeout 600 cargo build -q -p susanoo-app --example run_guest --features wasm-compiler \
+      || { echo "dump.sh: cannot build run_guest" >&2; exit 1; }
+    aot="${SUSANOO_GUEST_AOT:-$ROOT/target/wasm-guest/out/aot/x86_64-unknown-linux-gnu/susanoo.cwasm}"
+    stdlib="${SUSANOO_GUEST_STDLIB:-$ROOT/target/wasm-guest/out/stdlib.tar.gz}"
+    [[ -f $aot && -f $stdlib ]] \
+      || { echo "dump.sh: no WASI bundle ($aot, $stdlib): crates/susanoo-guest/build-artifacts.sh x86_64-unknown-linux-gnu" >&2; exit 1; }
+    engine_cmd=(timeout 180 "$ROOT/target/debug/examples/run_guest" run "$aot" "$stdlib" "$game" "$XDG/data")
+    ;;
+  native)
+    engine_cmd=(timeout 180 cargo run -q -p susanoo-app --example run_engine -- "$game")
+    ;;
+  *) echo "dump.sh: SURFACE_HOST must be wasm or native, not '$host'" >&2; exit 1 ;;
+esac
+
 XDG_DATA_HOME="$XDG" SUSANOO_RENDER="${SUSANOO_RENDER:-shadow}" \
-  timeout 180 cargo run -q -p susanoo-app --example run_engine -- "$game" \
-  >"$out.raw" 2>&1
+  "${engine_cmd[@]}" >"$out.raw" 2>&1
 
 grep -oE "SURFACE: .*" "$out.raw" | sed 's/\r$//' > "$out"
 lines=$(wc -l < "$out")

@@ -1,9 +1,20 @@
 //! Developer-only offscreen driver for the full WASI engine.
+//!
+//! Three forms:
+//! - `compile <module.wasm> <output.cwasm> [target]`: the AOT step
+//!   (`crates/susanoo-guest/build-artifacts.sh` runs it).
+//! - `run <module.cwasm> <stdlib.tar.gz> <game> <data> [max-frames]`: a
+//!   production-style headless boot through the shared bundle and session
+//!   (`wasm_host::{Artifact, EngineConfig, Session}`, the same path the libretro
+//!   core takes), stepping until the game exits. Used by `tests/runner` and
+//!   `tests/rbsurface`; it writes no picture.
+//! - `<module> <game> <data> <ruby-usr> <steps> <capture.png>`: the developer
+//!   boot of a module the caller names (the `wasm-wasmtime` checks).
 
 use std::io::Write;
 use std::path::Path;
 
-use susanoo::wasm_host::{Game, Mounts, engine};
+use susanoo::wasm_host::{Artifact, EngineConfig, Game, Mounts, Options, Session, engine};
 use wasmtime::{Module, Result};
 
 fn main() -> Result<()> {
@@ -13,6 +24,19 @@ fn main() -> Result<()> {
             let artifact = engine(target.first().map(String::as_str))?
                 .precompile_module(&std::fs::read(module)?)?;
             std::fs::write(output, artifact)?;
+        }
+        [command, aot, stdlib, game, data, rest @ ..] if command == "run" && rest.len() <= 1 => {
+            let frames = match rest.first() {
+                Some(frames) => frames.parse::<usize>()?,
+                None => 10_000_000,
+            };
+            return run_session(
+                Path::new(aot),
+                Path::new(stdlib),
+                Path::new(game),
+                Path::new(data),
+                frames,
+            );
         }
         [module, game, data, ruby_usr, frames, capture] => {
             let engine = engine(None)?;
@@ -149,9 +173,58 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(wasmtime::Error::msg(
-                "usage: run_guest <module.wasm> <game> <data> <ruby-usr> <steps> <capture.png> or compile <module.wasm> <output.cwasm> [target]",
+                "usage: run_guest <module.wasm> <game> <data> <ruby-usr> <steps> <capture.png> | run <module.cwasm> <stdlib.tar.gz> <game> <data> [max-frames] | compile <module.wasm> <output.cwasm> [target]",
             ));
         }
     }
     Ok(())
+}
+
+/// Boots one game through the shared bundle and session, as the libretro core
+/// does, and steps it until the game exits. `game` and `data` are host paths
+/// (mounted at `/game` and `/data`); the settings file goes into `data`, as the
+/// core writes its own. The game folder is never written.
+fn run_session(aot: &Path, stdlib: &Path, game: &Path, data: &Path, frames: usize) -> Result<()> {
+    // The bundle is read once and kept for the life of the process: the module
+    // deserialized from it borrows nothing, but `Artifact::load` takes
+    // `'static` bytes, as an embedded `include_bytes!` would give them.
+    let aot: &'static [u8] = Box::leak(std::fs::read(aot)?.into_boxed_slice());
+    let stdlib: &'static [u8] = Box::leak(std::fs::read(stdlib)?.into_boxed_slice());
+    let artifact = Artifact::load(aot, stdlib)?;
+    std::fs::create_dir_all(data)?;
+    // The Ruby tree is extracted to a private directory, removed on exit.
+    let stdlib = artifact.unpack_stdlib(&std::env::temp_dir())?;
+    let config = data.join("susanoo.json");
+    EngineConfig {
+        data_path: "/data".to_string(),
+        ..EngineConfig::default()
+    }
+    .write(&config)?;
+    // Opens the same offscreen renderer the native libretro core uses.
+    susanoo::frame_sink::set(Some(Box::new(|_, _, _| {})));
+    let mut session = Session::boot(
+        &artifact,
+        Options {
+            game,
+            data,
+            saves: None,
+            stdlib,
+            config: &config,
+            preload: None,
+            arguments: vec!["--mkxpz-config=/data/susanoo.json".to_string()],
+        },
+    )?;
+    let mut count = 0;
+    let game = session.game();
+    while count < frames {
+        if !game.step()? {
+            println!("guest stepped {count} frames");
+            println!("guest exited with status 0");
+            return Ok(());
+        }
+        count += 1;
+    }
+    Err(wasmtime::Error::msg(format!(
+        "the game did not exit within {frames} frames"
+    )))
 }

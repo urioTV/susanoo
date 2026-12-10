@@ -500,6 +500,50 @@ fn a_game_folder_that_cannot_be_entered_fails_the_resolution() {
 }
 
 #[test]
+fn the_game_folders_mkxp_json_is_read_before_the_folder_is_entered() {
+    let mut fake = Fake::new()
+        .file("/game/mkxp.json", "{vsync: true}")
+        .file("Game.ini", "[Game]\nTitle=T\nScripts=Scripts.rxdata\n");
+    let run = go(&mut fake, &["susanoo", "--mkxpz-game-folder=/game"]);
+    assert!(
+        run.settings.vsync,
+        "the game's own file is in the game folder"
+    );
+    assert_eq!(fake.entered, vec!["/game".to_string()]);
+    assert!(run.messages.is_empty());
+}
+
+#[test]
+fn with_a_game_folder_the_working_directorys_mkxp_json_is_not_read() {
+    let mut fake = Fake::new()
+        .file("mkxp.json", "{vsync: true}")
+        .file("Game.ini", "[Game]\nTitle=T\nScripts=Scripts.rxdata\n");
+    let run = go(&mut fake, &["susanoo", "--mkxpz-game-folder=/game"]);
+    assert!(!run.settings.vsync);
+}
+
+#[test]
+fn the_host_files_game_folder_is_read_when_no_flag_names_one() {
+    let mut fake = Fake::new()
+        .file("/host.json", "{gameFolder: \"/from/host\"}")
+        .file("/from/host/mkxp.json", "{vsync: true}")
+        .file("Game.ini", "[Game]\nTitle=T\nScripts=Scripts.rxdata\n");
+    let run = go(&mut fake, &["susanoo", "--mkxpz-config=/host.json"]);
+    assert!(run.settings.vsync);
+    assert_eq!(fake.entered, vec!["/from/host".to_string()]);
+}
+
+#[test]
+fn a_broken_game_file_is_reported_with_its_name_before_the_folder_is_entered() {
+    let mut fake = Fake::new().file("/game/mkxp.json", "{vsync: ");
+    fake.enter_ok = false;
+    let run = go(&mut fake, &["susanoo", "--mkxpz-game-folder=/game"]);
+    assert!(run.settings.game_folder_failed);
+    assert_eq!(run.messages.len(), 1);
+    assert!(run.messages[0].starts_with("Failed to parse mkxp.json : "));
+}
+
+#[test]
 fn an_unparsable_file_is_reported_and_ignored() {
     let mut fake = Fake::new()
         .file("mkxp.json", "{vsync: ")

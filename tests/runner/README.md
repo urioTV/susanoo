@@ -168,3 +168,57 @@ The example binary is `target/debug/examples/run_engine`; build it with
 `RUNNER_TIMEOUT` overrides the per-run limit (30 s, 10 s when a case declares
 `# expect-hang:`), `RUNNER_KEEP_RAW=1` keeps the unfiltered log next to the dump
 as `<dump>.raw`.
+
+## The WASI guest host (`RUNNER_HOST=wasm`, default)
+
+`run.sh` boots the fixture through the shared WASI guest (`run_guest`'s `run`
+form: `Artifact`, `EngineConfig`, `Session`) and needs the guest bundle first:
+`crates/susanoo-guest/build-artifacts.sh x86_64-unknown-linux-gnu`.
+`RUNNER_HOST=native` keeps the native engine as the reference.
+
+`check.sh` passes 16 of 16 on both hosts:
+
+    nix develop .#default --option builders '' -c tests/runner/check.sh
+    RUNNER_HOST=native nix develop .#default --option builders '' -c tests/runner/check.sh
+
+Each host's dump is kept raw: `run.sh` writes the same lines it always did, and
+`RUNNER_REPORT=<file>` makes `check.sh` (wasm) append the raw difference to a
+file, so the normalised verdict and the raw facts can be read side by side.
+
+### What differs on the guest, and why it is normalised
+
+Only at the comparison (`guest_normalize` in `check.sh`, wasm host only). Each
+rule names what it removes; the runner's own lines are still compared.
+
+| difference | cause (proof) | rule |
+|---|---|---|
+| `from (eval at eval:12):1:in 'Kernel#eval'` and `…'Susanoo::Guest.__run_scripts'` below a raising section | the guest runs sections from a Fiber started by `TOPLEVEL_BINDING.eval` and reaches them through the stepper's method (`crates/susanoo-app/src/guest.rs`, `STEPPER`). Native calls the section from C with no such frames: its `showExc` backtrace is `[section, eval]`, the guest's is `[section, eval, __run_scripts, fiber eval]` (probe: `probe.bt`, `tests/runner/frames-probe.rb` experiment) | dropped |
+| `caller(0).first` is the stepper's eval frame; native has no frames above the section (`caller(0) == []`) | the same | `nil` |
+| section label `block in <main>` | a section evaluated from a block is labelled so: the **same Ruby 3.1 binary** prints `block in <main>` when `eval` is called from Ruby code, and `<main>` when called from C (`tests/runner/frames-probe.rb`) | `<main>` |
+| `'name'` quoting and `Kernel#eval` owner | Ruby 3.4 quotes `'name'` and prints `Owner#name`; 3.1 prints `` `name' ``. Probed on both binaries (`tests/rbsurface/contract/ruby34.rb`) | `` `name' ``, owner dropped |
+| box text `Script '…' line N: …` | the native event keeps 32 bytes (`MkxpzEvent::text`), so only 31 bytes of the message reach the log; the WASI host logs the whole text | cut to 31 bytes |
+
+The backtrace line itself (`name:line:in 'label': message (Class)`) is captured
+with either quote style: before 42e157f the filter only took the backtick form,
+and the diagnostic of a raising section was dropped from the guest's dump.
+
+### Scripts that raise
+
+A section that raises ends the native run with status 0 after the box (the box
+never blocks). The WASI guest hands the exception to its stepping host
+(`Game::step` returns `Error: guest step: the script runner: <message>`), which
+owns the UI and the exit status. That is the guest's contract, not a lost
+diagnostic: a case declares `# wasm-error: <message>`, and on wasm `run.sh`
+requires exit status 1 and that exact line, then compares the dump as usual.
+`names_error` and `names_off_error` are the two cases.
+
+### Writes
+
+A guest's game folder is read-only (`/game`); the writable mount is `/data`
+(`System.data_directory`). `bitmap` writes its screenshot under
+`System.data_directory` and reads the size back from the PNG header: a `Bitmap`
+loads names through the game's file system only, so a file in the save root
+cannot be loaded back (the sandbox is not widened for this). `bitmap_hires`
+ships its two images in the game folder (`files` in the case, written by
+`make.rb` on the host) and writes its `to_file` probe under the save root.
+
