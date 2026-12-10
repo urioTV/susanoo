@@ -1333,6 +1333,11 @@ put back after a surface comes back or is resized;
 * the sound is the guest's own 48 kHz mix, played through
 `guest_audio::Output` (a bounded ring drained by the device's callback). A
 device that cannot play 48 kHz gets no stream, and the game runs silently.
+* the guest's own output is the WASI stdout and stderr the host inherits
+(`System.puts`, a script's `puts`, the error that ended a run); an Android
+application has neither, so the backend points both at logcat
+(`engine_jni/wasm/stdio.rs`), each line under the engine's `susanoo` tag with a
+`guest:` prefix.
 
 The guest is unpacked once per Ruby archive into `<app data>/wasm`.
 
@@ -1340,8 +1345,18 @@ What this backend does not do yet, deliberately: the services the engine asks a
 window for (the soft keyboard, fullscreen, keeping the screen on) are the guest's
 own window state, so the host's `nativePollIme`/`nativePollFullscreen`/
 `nativePollKeepScreenOn` answers do not change in a guest run; the companion
-channel and save states are the guest's to wire; and the whole path is untested
-on a device — the application still ships the native engine by default.
+channel and save states are the guest's to wire. The application still ships
+the native engine by default; the guest has no physical-device run recorded,
+only an emulator one (`emulator-5554`, API 35, GLES through ANGLE because the
+emulator's SwiftShader Vulkan crashes the emulator when the app opens its
+device): the test game boots, draws every scene and ends there with
+`SANITY: DONE 36 ok, 2 failed`, its twelve golden frames are pixel-identical to
+the native backend's on the same device, a `KEYCODE_C` reaches the guest's
+`Input` (`SANITY: OK input pressed`), and the guest's 48 kHz stream plays
+through AAudio. The two failures are the guest's own: `HTTPLite` has no
+network behind it, and a script's relative `File` write lands in `/save`
+rather than in the read-only `/game` (the game's folder itself stays
+untouched — the check's name is what the guest's file layer bends).
 
 `susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
 `SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as

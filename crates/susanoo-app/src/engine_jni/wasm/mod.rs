@@ -62,6 +62,7 @@ mod bundle;
 mod input;
 mod launch;
 mod pace;
+mod stdio;
 
 /// The game's rate when the guest cannot answer (`mkxp-z`'s own default).
 const DEFAULT_FRAME_RATE: i32 = 40;
@@ -111,6 +112,10 @@ pub(super) fn requested() -> bool {
 /// Called on the session's own `engine-jni` thread.
 pub(super) fn run(jni: Arc<JniSession>, launch: GameLaunch, settings: Settings) {
     let started = std::time::Instant::now();
+    // The guest's own output is the engine's `Debug` and every script's `puts`;
+    // an application has no terminal, so point those streams at logcat before
+    // the WASI context inherits them (`stdio`).
+    stdio::forward_to_logcat();
     // The surface's first attach opens the GPU device and proves which backend
     // can present on the window; the guest's device must come after it
     // (`main_surface`'s rule 1), which is what the native start-up waits for
