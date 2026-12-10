@@ -168,3 +168,32 @@ The example binary is `target/debug/examples/run_engine`; build it with
 `RUNNER_TIMEOUT` overrides the per-run limit (30 s, 10 s when a case declares
 `# expect-hang:`), `RUNNER_KEEP_RAW=1` keeps the unfiltered log next to the dump
 as `<dump>.raw`.
+
+## The WASI guest host (`RUNNER_HOST=wasm`, default)
+
+`run.sh` boots the fixture through the shared WASI guest (`run_guest`'s `run`
+form: `Artifact`, `EngineConfig`, `Session`) and needs the guest bundle first:
+`crates/susanoo-guest/build-artifacts.sh x86_64-unknown-linux-gnu`.
+`RUNNER_HOST=native` keeps the native engine as the reference.
+
+Status on the desktop (commit of this section; baselines unchanged):
+
+| case | native | wasm | why |
+|---|---|---|---|
+| order, surface, sprites, tilemap, viewport, windows, dispose | match | match | — |
+| custom, preload, reset | match | match | the game's mkxp.json is read from `/game` (`config_host.rs`, commit 8625de2) |
+| names_off | match | differs | `caller`/backtrace frames: the guest runs sections in a Fiber from `Susanoo::Guest.__run_scripts` (`crates/susanoo-app/src/guest.rs`), which adds `(eval at eval:12)` and `block in <main>` frames; the native runner shows `nil` and `<main>` |
+| names | match | differs | the same frame shape |
+| names_error, names_off_error | match | exit 1 | a section that raises ends the wasm run with `Error: guest step: …` (`Game::step`); the native run logs the box text and ends with status 0 (the box never blocks) |
+| bitmap, bitmap_hires | match | exit 1 | the fixture writes into its working directory (`Graphics.screenshot`, `Bitmap#to_file`), which is the read-only `/game` in the guest (EPERM/ENOTCAPABLE); the fixture must write elsewhere or the case must ship the file |
+
+Normalisation: none added. The differences above are a different frame shape
+and a different exit path, not a CRuby 3.1/3.4 message format. The 3.4
+backtrace quoting (`in 'x'` for `` in `x' ``) shows up in the same dumps, but
+only inside those differing cases, so a quoting-only normalisation would be
+unverifiable until the frame shape matches.
+
+Scope of the wasm `mkxp.json` fix, measured with a guest built from the
+pre-fix `config_host.rs` (83435a1): without the fix `preload`, `reset`,
+`names_off` and `names` change and `custom` does not run; with it, `custom`,
+`preload`, `reset` and `names_off` match.

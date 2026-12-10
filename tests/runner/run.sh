@@ -68,8 +68,28 @@ printf '%s\n' '[Game]' 'Library=RGSS104E.dll' 'Scripts=Data\Scripts.rxdata' \
 export XDG_DATA_HOME="$work/data"
 mkdir -p "$XDG_DATA_HOME"
 
-example="$ROOT/target/debug/examples/run_engine"
-[[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_engine"
+# RUNNER_HOST picks the engine that runs the fixture: `wasm` (the default) is
+# the shared WASI guest, booted the way the libretro core boots it
+# (run_guest's `run` form: Artifact, EngineConfig, Session); `native` is the
+# native engine (run_engine), kept as the reference for comparisons.
+host="${RUNNER_HOST:-wasm}"
+case "$host" in
+  wasm)
+    example="$ROOT/target/debug/examples/run_guest"
+    [[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_guest --features wasm-compiler"
+    aot="${SUSANOO_GUEST_AOT:-$ROOT/target/wasm-guest/out/aot/x86_64-unknown-linux-gnu/susanoo.cwasm}"
+    stdlib="${SUSANOO_GUEST_STDLIB:-$ROOT/target/wasm-guest/out/stdlib.tar.gz}"
+    [[ -f $aot && -f $stdlib ]] \
+      || die "no WASI bundle ($aot, $stdlib): crates/susanoo-guest/build-artifacts.sh x86_64-unknown-linux-gnu"
+    marker="guest exited with status 0"
+    ;;
+  native)
+    example="$ROOT/target/debug/examples/run_engine"
+    [[ -x $example ]] || die "no $example: cargo build -p susanoo-app --example run_engine"
+    marker="engine exited with status 0"
+    ;;
+  *) die "RUNNER_HOST must be wasm or native, not '$host'" ;;
+esac
 
 # `run_engine` returns SUCCESS whatever the engine's status, so the status is
 # read from its own line in the log as well as from this process.
@@ -88,10 +108,15 @@ watcher=
 # devshell (vulkan-validation-layers 1.4.363) crashes while it parses the bitmap
 # blend pipeline's SPIR-V, which is the layer's bug and not something a runner
 # case tests. A caller can still turn it back on with WGPU_VALIDATION=1.
+if [[ $host == wasm ]]; then
+  engine_cmd=("$example" run "$aot" "$stdlib" "$game" "$XDG_DATA_HOME")
+else
+  engine_cmd=("$example" "$game")
+fi
 SUSANOO_RENDER="${SUSANOO_RENDER:-shadow}" \
   LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/run/opengl-driver/lib" \
   WGPU_VALIDATION="${WGPU_VALIDATION:-0}" \
-  "$example" "$game" >"$raw" 2>&1 &
+  "${engine_cmd[@]}" >"$raw" 2>&1 &
 engine_pid=$!
 ( sleep "$limit"; : >"$timed_out"; kill -KILL "$engine_pid" 2>/dev/null ) &
 watcher=$!
@@ -127,8 +152,8 @@ else
     tail -25 "$raw" >&2
     exit 1
   fi
-  grep -qx "engine exited with status 0" "$raw" \
-    || { echo "run.sh: $name: the engine did not exit cleanly; tail of the log:" >&2
+  grep -qx "$marker" "$raw" \
+    || { echo "run.sh: $name: the engine did not exit cleanly ($marker); tail of the log:" >&2
          tail -25 "$raw" >&2; exit 1; }
 fi
 
