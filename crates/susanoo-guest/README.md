@@ -8,6 +8,14 @@ Digest and JSON extensions are statically registered because this archive does
 not include them. Asyncify is applied before optimization, so CRuby can unwind
 and rewind across fiber switches and its protected Ruby calls.
 
+`./crates/susanoo-guest/build-artifacts.sh <abi|triple>...` builds the guest once
+and precompiles it (Wasmtime AOT) for each target, reusing an AOT whose inputs
+(guest, host compiler, triple) are unchanged. It prints one line per target:
+`<argument> <triple> <aot> <stdlib.tar.gz>`. The libretro core
+(`crates/susanoo-libretro/build-android.sh`) and packaging both use it. Outputs
+under `$GUEST_OUT`: `susanoo.wasm`, `stdlib.tar.gz` (shared by all targets) and
+`aot/<triple>/susanoo.cwasm`.
+
 ## Host boundary
 
 The module exports `_initialize`, `susanoo_guest_boot` and `susanoo_guest_step`.

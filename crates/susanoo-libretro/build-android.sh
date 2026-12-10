@@ -58,14 +58,6 @@ NM="$TOOLCHAIN/llvm-nm"
 STRIPPER="$TOOLCHAIN/llvm-strip"
 for tool in "$READELF" "$NM"; do [ -x "$tool" ] || fail "missing NDK tool: $tool"; done
 
-rust_triple() {
-  case "$1" in
-    arm64-v8a) echo aarch64-linux-android ;;
-    x86_64) echo x86_64-linux-android ;;
-    *) fail "unsupported ABI: $1 (supported: arm64-v8a x86_64)" ;;
-  esac
-}
-
 ruby_rbconfig() {
   ls "$ROOT"/runtime/ruby-android/install/"$1"/lib/ruby/3.1.0/*/rbconfig.rb 2>/dev/null | head -1
 }
@@ -96,23 +88,16 @@ profile_flag=()
 [ "$WASM_RUNTIME" = 1 ] || fail "WASM_RUNTIME=0 is gone: the core runs the game as a WASI module"
 
 feature_flags=(--features wasm-runtime)
-if true; then
-  export GUEST_ROOT="$ROOT/target/wasm-guest"
-  export GUEST_OUT="$GUEST_ROOT/out"
-  "$ROOT/crates/susanoo-guest/build-guest.sh"
-  export SUSANOO_GUEST_STDLIB="$GUEST_OUT/stdlib.tar.gz"
-  host_target="$GUEST_ROOT/target-aot"
-  (cd "$ROOT" && CARGO_TARGET_DIR="$host_target" cargo build --locked --release \
-    -p susanoo-app --example run_guest --features wasm-compiler)
-  feature_flags=(--features wasm-runtime)
-fi
+# One guest build, then the AOT module of each ABI and the shared stdlib, made by
+# the tool every packaging path uses (crates/susanoo-guest/build-artifacts.sh).
+export GUEST_ROOT="$ROOT/target/wasm-guest"
+export GUEST_OUT="$GUEST_ROOT/out"
+artifacts="$("$ROOT/crates/susanoo-guest/build-artifacts.sh" $ABIS)"
 
-for abi in $ABIS; do
-  triple="$(rust_triple "$abi")"
-  if [ "$WASM_RUNTIME" = 1 ]; then
-    export SUSANOO_GUEST_AOT="$GUEST_OUT/susanoo-$triple.cwasm"
-    "$host_target/release/examples/run_guest" compile "$GUEST_OUT/susanoo.wasm" "$SUSANOO_GUEST_AOT" "$triple"
-  fi
+while IFS=$'\t' read -r tag abi triple aot stdlib; do
+  [ "$tag" = artifact ] || continue
+  export SUSANOO_GUEST_AOT="$aot"
+  export SUSANOO_GUEST_STDLIB="$stdlib"
   rbconfig="$(ruby_rbconfig "$abi")"
   [ -n "$rbconfig" ] || fail "no Ruby for $abi: run 'ABI=$abi runtime/ruby-android/build.sh all'"
   target_os="$(sed -n 's/^ *CONFIG\["target_os"\] = "\([^"]*\)".*/\1/p' "$rbconfig" | head -1)"
@@ -180,6 +165,6 @@ for abi in $ABIS; do
     chmod u+w "$dest/libsusanoo_libretro.so"
     "$STRIPPER" --strip-unneeded "$dest/libsusanoo_libretro.so"
   fi
-done
+done <<<"$artifacts"
 
 say "done: $OUT/<abi>/libsusanoo_libretro.so"
