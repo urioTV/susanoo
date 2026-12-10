@@ -471,6 +471,16 @@ begin
     names.each { |n| File.open(File.join(dir, n), "wb") { |f| f.write("PAYLOAD") } }
     missing = names.reject { |n| File.file?(File.join(dir, n)) }
     raise "not written: #{missing.join(', ')}" unless missing.empty?
+    # The directory itself, with a bare name concatenated onto it: Infinite
+    # Fusion's `PokemonLoadScreen#copyKeybindings` copies `Data/keybindings.mkxp1`
+    # to `System.data_directory + 'keybindings.mkxp1'`. One trailing separator
+    # is the whole difference between a file in the directory and one beside it
+    # (`/savekeybindings.mkxp1`, `No such file or directory @ rb_sysopen`).
+    keybindings = dir + "keybindings.mkxp1"
+    File.open(keybindings, "wb") { |f| f.write("KEYBINDINGS") }
+    raise "data_directory has no separator: #{dir}" unless
+      File.file?(keybindings) && File.binread(keybindings) == "KEYBINDINGS"
+    File.delete(keybindings)
     leaked = (Dir.children(game).sort - before) & names
     raise "written into the game folder: #{leaked.join(', ')}" unless leaked.empty?
     System.puts("SANITY: INFO saves dir=#{dir} game=#{game}")

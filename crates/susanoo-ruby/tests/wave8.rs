@@ -347,9 +347,13 @@ fn the_engine_module_behaves_as_the_cpp_did() {
     assert_eq!(attempt(ruby, "System.game_title"), "Test Game");
     assert_eq!(attempt(ruby, "System.nproc.to_s"), "8");
     assert_eq!(attempt(ruby, "System.memory.to_s"), "31397");
+    // The custom data path, and it ends with the separator mkxp-z reports:
+    // games concatenate a bare name onto it (`System.data_directory +
+    // 'keybindings.mkxp1'`, Infinite Fusion's own copy). The host's value has no
+    // slash of its own here, so the getter is what adds exactly one.
     assert_eq!(
         attempt(ruby, "System.data_directory"),
-        "/tmp/susanoo-wave8-data"
+        "/tmp/susanoo-wave8-data/"
     );
     // `System.delta` counts microseconds, the unit and the function `mkxp-z`
     // defines (`SharedState::runTime` is `unsigned long long` microseconds);

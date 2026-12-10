@@ -741,11 +741,38 @@ fn system_uptime(ruby: &Ruby, _this: Value, _argv: &[Value]) -> Result<f64, Erro
     Ok(unsafe { (engine(ruby)?.run_time)() })
 }
 
-/// `System.data_directory`: the custom data path, normalised.
+/// `System.data_directory`: the custom data path, normalised, and with the
+/// separator mkxp-z ends it with.
+///
+/// The engine's own value is kept exactly as the host answers it (the save
+/// overlay canonicalises it, `crates/susanoo-ruby/src/filesystem.rs`); what
+/// Ruby reads gets one trailing `/`, because that is the contract games code
+/// against: Infinite Fusion's `PokemonLoadScreen#copyKeybindings` does
+/// `destPath = System.data_directory + 'keybindings.mkxp1'` and then
+/// `File.copy('Data/keybindings.mkxp1', destPath)`. With `/save` as the value
+/// that names `/savekeybindings.mkxp1`, a file beside the directory instead of
+/// in it, and the copy fails with `No such file or directory @ rb_sysopen`.
+/// The engine is where mkxp-z's `customDataPath` gets its separator (its own
+/// default preference path is `/pref/mkxp-z/`), so both hosts — the
+/// application's engine and the WASI guest — get it from here, and nothing
+/// else about either host's paths changes.
 fn system_data_directory(ruby: &Ruby, _this: Value, _argv: &[Value]) -> Result<RString, Error> {
     let table = engine(ruby)?;
     let path = unsafe { (table.data_directory)() };
-    owned_text(ruby, table, path)
+    let bytes = take_owned(ruby, table, path)?;
+    Ok(utf8_str(ruby, &with_trailing_separator(bytes)))
+}
+
+/// `path` with exactly one trailing `/`: unchanged when it already ends with
+/// one, and unchanged when it is empty (mkxp-z with no custom data path, which
+/// means the working directory — there is nothing to append a separator to).
+/// Byte-for-byte otherwise: a path is not assumed to be UTF-8, and it is not
+/// canonicalised (that is the host's business, not the getter's).
+fn with_trailing_separator(mut path: Vec<u8>) -> Vec<u8> {
+    if path.last().is_some_and(|last| *last != b'/') {
+        path.push(b'/');
+    }
+    path
 }
 
 /// `System.set_window_title`, `System.window_title=`: the window's title, and
@@ -1431,6 +1458,32 @@ mod tests {
                 JSON_INTEGER
             ],
             [0, 1, 2, 3, 4, 5, 6]
+        );
+    }
+
+    /// `System.data_directory` ends with exactly one separator, which is what
+    /// games append a bare file name onto (Infinite Fusion's
+    /// `System.data_directory + 'keybindings.mkxp1'`). An empty path has nothing
+    /// to separate and is left alone, and the bytes are otherwise untouched.
+    #[test]
+    fn the_data_directory_ends_with_one_separator() {
+        assert_eq!(with_trailing_separator(b"/save".to_vec()), b"/save/");
+        assert_eq!(with_trailing_separator(b"/save/".to_vec()), b"/save/");
+        assert_eq!(
+            with_trailing_separator(b"/data/user/0/app/saves/Gra-1a2b3c4d".to_vec()),
+            b"/data/user/0/app/saves/Gra-1a2b3c4d/"
+        );
+        // A second pass changes nothing (the getter cannot double it).
+        let once = with_trailing_separator(b"/save".to_vec());
+        assert_eq!(with_trailing_separator(once.clone()), once);
+        // The root is already separated; an empty path means "the working
+        // directory" and is not turned into "/".
+        assert_eq!(with_trailing_separator(b"/".to_vec()), b"/");
+        assert_eq!(with_trailing_separator(Vec::new()), Vec::<u8>::new());
+        // Not a UTF-8 string's business: the bytes are the path.
+        assert_eq!(
+            with_trailing_separator(vec![b'/', 0xFF, 0xFE]),
+            vec![b'/', 0xFF, 0xFE, b'/']
         );
     }
 

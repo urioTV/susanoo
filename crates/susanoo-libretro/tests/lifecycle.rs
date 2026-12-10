@@ -292,6 +292,19 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
         !status.contains("frames=0 "),
         "the game ran its frames: {status}"
     );
+    // The data directory is the directory games concatenate a bare name onto
+    // (Infinite Fusion's `System.data_directory + 'keybindings.mkxp1'`): the
+    // copy must have landed in the frontend's save directory, read back
+    // byte for byte, and not beside it (`/savekeybindings.mkxp1`).
+    assert!(
+        status.contains("keys=present"),
+        "System.data_directory + 'name' is a path inside the save directory: {status}"
+    );
+    assert_eq!(
+        std::fs::read(game.save.join("keybindings.mkxp1")).ok(),
+        Some(b"libretro-keybindings\n".to_vec()),
+        "the game's copy is in the save directory"
+    );
     assert_eq!(
         game.files(),
         before,

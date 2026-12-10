@@ -15,6 +15,19 @@ save files and what it deliberately does not.
   'Game.rxdata')` when that directory exists, and the MultiSaves plugin puts its
   slots next to it. Those are absolute paths and the host already owns
   `System.data_directory`; nothing in the engine is involved.
+
+`System.data_directory` ends with **one** `/`, as mkxp-z reports it, because
+games concatenate a bare name onto it: Infinite Fusion's
+`PokemonLoadScreen#copyKeybindings` copies `Data/keybindings.mkxp1` to
+`System.data_directory + 'keybindings.mkxp1'`. Without the separator that is
+`/savekeybindings.mkxp1` — a file beside the directory, which the host cannot
+open (`No such file or directory @ rb_sysopen`) — so the getter adds it
+(`crates/susanoo-ruby/src/engine_module.rs`, `system_data_directory`). The
+host's own value is left exactly as it answers it (the save overlay
+canonicalises that one), so nothing else about a host's paths or the engine's
+configuration changes, and both hosts — the application's engine and the WASI
+guest — get it from the same place. `File.join(dir, name)` and `dir + '/name'`
+keep working: a doubled separator is the same directory.
 - **The stock RGSS save screens** (`Scene_File`, `Scene_Save`, `Scene_Load` in
   RPG Maker XP/VX/VX Ace) use *bare* names in the game's working directory: XP
   writes `Save1.rxdata` with `File.open(name, "wb")` and `Marshal.dump`,

@@ -97,10 +97,29 @@ begin
 rescue Exception
 end
 dir = System.data_directory
-status = lambda do |n, c|
-  File.open(File.join(dir, "libretro-status.txt"), "wb") { |f| f.write("frames=#{n} c=#{c}") }
+status = lambda do |n, c, k|
+  File.open(File.join(dir, "libretro-status.txt"), "wb") { |f| f.write("frames=#{n} c=#{c} keys=#{k}") }
 end
-status.call(0, false)
+# Infinite Fusion's `PokemonLoadScreen#copyKeybindings`, the same two lines: a
+# bare name concatenated onto `System.data_directory`, so that value has to end
+# with the separator. Without it the destination is a file beside the directory
+# (`/savekeybindings.mkxp1`) and opening it is `No such file or directory @
+# rb_sysopen` — the failure a real game reported on a phone.
+keys = "absent"
+begin
+  source = "Data/keybindings.mkxp1"
+  destination = System.data_directory + 'keybindings.mkxp1'
+  payload = File.binread(source)
+  File.open(destination, "wb") { |f| f.write(payload) }
+  keys = (File.file?(destination) && File.binread(destination) == payload) ? "present" : "broken"
+  # The other half of the same contract: a game that writes `dir + '/name'`
+  # (a doubled separator now) must still reach the same file in the directory.
+  joined = System.data_directory + '/keybindings.mkxp1'
+  keys = "separator-doubled" unless keys == "present" && File.binread(joined) == payload
+rescue Exception => error
+  keys = "raised #{error.class}: #{error.message}"
+end
+status.call(0, false, keys)
 n = 0
 seen = false
 while n < 120
@@ -108,11 +127,11 @@ while n < 120
   Input.update
   n += 1
   seen = true if Input.press?(Input::C)
-  status.call(n, seen)
+  status.call(n, seen, keys)
   break if n >= 6 && seen
 end
 Graphics.update
-status.call(n, seen)
+status.call(n, seen, keys)
 exit
 "#;
 
@@ -147,6 +166,13 @@ impl Game {
         .unwrap();
         std::fs::write(game.join("Data/Scripts.rxdata"), scripts_rxdata(script)).unwrap();
         std::fs::write(game.join("Audio/BGM/tone.wav"), tone_wav()).unwrap();
+        // The file a game copies *into* its data directory by appending a bare
+        // name to it (Infinite Fusion's keybindings).
+        std::fs::write(
+            game.join("Data/keybindings.mkxp1"),
+            b"libretro-keybindings\n",
+        )
+        .unwrap();
         let ini = CString::new(game.join("Game.ini").to_string_lossy().as_ref()).unwrap();
         Self {
             root,
