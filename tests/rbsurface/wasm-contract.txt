@@ -3,7 +3,7 @@
 # under the category above it. Format: '< ' baseline, '> ' guest, as diff prints it.
 # Generated from the strict wasm dump; any change here must say why in the commit.
 
-# [ruby34] Ruby 3.4 vs the mkxp-z Ruby 3.1 (probed on both binaries: /tmp/rbcontract/probe*.rb)
+# [ruby34] Ruby 3.4 vs the mkxp-z Ruby 3.1 (probed on both binaries: tests/rbsurface/contract/ruby34.rb)
 < SURFACE: probe Font dispose NoMethodError: undefined method `dispose' for #<Font:0xADDR> 
 < SURFACE: probe Font disposed? NoMethodError: undefined method `disposed?' for #<Font:0xADDR> 
 < SURFACE: probe Font dispose twice NoMethodError: undefined method `dispose' for #<Font:0xADDR> 

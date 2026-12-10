@@ -49,8 +49,8 @@ the interpreter's, not the engine's. The engine-level facts are code facts.
 
 | category | lines | what it is | proof |
 |---|---|---|---|
-| `ruby34` | 28 | Ruby 3.4 core: the `taint`/`trust` family and `Kernel#=~` are gone; `String#dedup`, `dup`, `byteindex`, `byterindex`, `bytesplice`, `append_as_bytes` and `String.new` are defined; `Kernel.Integer` takes `(arg, base, exception:)`; `NoMethodError` says `for an instance of Font` | identical probe (`/tmp/rbcontract/probe.rb`, `probe2.rb`, `probe3.rb`): the 3.1 binary and Ruby 3.4.13 print the 3.1 and 3.4 forms respectively |
-| `wasi-syscall` | 2 | `Kernel#syscall` is the unimplemented stub (arity 0, `NotImplementedError: syscall() function is unimplemented on this machine`) | run on the guest: `probe.sys` `[] 0` and the `NotImplementedError` text (`/tmp/wt-probe-wasm.txt`) |
+| `ruby34` | 28 | Ruby 3.4 core: the `taint`/`trust` family and `Kernel#=~` are gone; `String#dedup`, `dup`, `byteindex`, `byterindex`, `bytesplice`, `append_as_bytes` and `String.new` are defined; `Kernel.Integer` takes `(arg, base, exception:)`; `NoMethodError` says `for an instance of Font` | identical probe (`tests/rbsurface/contract/ruby34.rb`): the 3.1 binary and Ruby 3.4.13 print the 3.1 and 3.4 forms respectively |
+| `wasi-syscall` | 2 | `Kernel#syscall` is the unimplemented stub (arity 0, `NotImplementedError: syscall() function is unimplemented on this machine`) | run on the guest: `probe.sys` `[] 0` and the `NotImplementedError` text (one-off probe on the guest, not kept in the repo) |
 | `wasi-ffi` | 16 | no `MiniFFI`/`Win32API`: the module is not compiled for `wasi` | `crates/susanoo-ruby/src/lib.rs`: `#[cfg(not(target_os = "wasi"))] miniffi::define` |
 | `wasi-fs` | 8 | no `/tmp` in the guest: the guest mounts `/game` (read-only) and `/data` (writable) only; `save_data`, `File.open` and `File.delete` on `/tmp` fail with `ENOENT` | `crates/susanoo-app/src/wasm_host/mod.rs`: `preopened_dir` for `/game` and `/data` only |
 | `wasi-net` | 4 | no network: `HTTPLite` answers `network unavailable` | `crates/susanoo-app/src/http_host.rs`: `#[cfg(target_os = "wasi")] perform` |
