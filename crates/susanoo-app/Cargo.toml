@@ -20,7 +20,17 @@ crate-type = ["cdylib", "rlib"]
 cjk-fallback-font = []
 # Native runtime for the WASI engine. The compiler is a development tool;
 # Android builds will load only the AOT artifact bundled with the application.
-wasm-host = ["dep:wasmtime", "dep:wasmtime-wasi"]
+# A host embedding a bundle also unpacks the pinned Ruby standard library and
+# hashes the game folder (`wasm_host::artifact`).
+wasm-host = [
+    "dep:wasmtime",
+    "dep:wasmtime-wasi",
+    "dep:flate2",
+    "dep:sha2",
+    "dep:tar",
+    "dep:walkdir",
+    "dep:tempfile",
+]
 # `all-arch` lets the AOT step precompile the module for another ABI than the
 # build machine's (x86_64 host, arm64-v8a artifact).
 wasm-compiler = ["wasm-host", "wasmtime/cranelift", "wasmtime/all-arch"]
@@ -58,6 +68,14 @@ ureq = "3"
 cpal.workspace = true
 wasmtime = { version = "=36.0.24", default-features = false, features = ["runtime", "std"], optional = true }
 wasmtime-wasi = { version = "=36.0.24", default-features = false, features = ["preview1"], optional = true }
+# The WASI host's build bundle: the Ruby standard library archive (`flate2`,
+# `tar`), the state identity (`sha2`, `walkdir`) and a private extraction
+# directory (`tempfile`).
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
+walkdir = { version = "2", optional = true }
+tempfile = { version = "3", optional = true }
 
 # The APK's assets: the Java AssetManager, reached through the activity.
 [target.'cfg(target_os = "android")'.dependencies]

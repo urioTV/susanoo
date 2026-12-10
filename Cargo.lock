@@ -2483,6 +2483,7 @@ dependencies = [
  "chardetng",
  "cpal",
  "encoding_rs",
+ "flate2",
  "image",
  "jni",
  "magnus",
@@ -2490,6 +2491,7 @@ dependencies = [
  "rgss",
  "serde",
  "serde_json",
+ "sha2",
  "susanoo-audio",
  "susanoo-core",
  "susanoo-font",
@@ -2498,7 +2500,10 @@ dependencies = [
  "susanoo-render",
  "susanoo-ruby",
  "susanoo-scene",
+ "tar",
+ "tempfile",
  "ureq",
+ "walkdir",
  "wasmtime",
  "wasmtime-wasi",
 ]
@@ -2552,9 +2557,6 @@ dependencies = [
  "susanoo-app",
  "susanoo-core",
  "susanoo-input",
- "tar",
- "tempfile",
- "walkdir",
  "wasmtime",
 ]
 
