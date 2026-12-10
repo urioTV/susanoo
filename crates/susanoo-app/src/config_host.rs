@@ -809,6 +809,12 @@ fn copy_object(dest: u64, src: u64, name: &str, messages: &mut Vec<String>) {
 /// `readConfFile`: the object in the file at path, or an empty object when
 /// there is no such file or it does not parse (the reason is reported).
 pub fn read_conf(env: &dyn Env, path: &str, messages: &mut Vec<String>) -> u64 {
+    read_conf_as(env, path, path, messages)
+}
+
+/// `read_conf` for a file read from `path` but reported as `shown`: the game's
+/// own mkxp.json is read from its folder and still named `mkxp.json`.
+fn read_conf_as(env: &dyn Env, path: &str, shown: &str, messages: &mut Vec<String>) -> u64 {
     if !env.file_exists(path) {
         return store::object();
     }
@@ -816,7 +822,7 @@ pub fn read_conf(env: &dyn Env, path: &str, messages: &mut Vec<String>) -> u64 {
     // error: an empty document is what the engine then parses.
     let raw = env.read_file(path).unwrap_or_default();
     let Some(text) = encoding::to_utf8(&raw, None) else {
-        messages.push(format!("Failed to parse {path} : Unknown encoding"));
+        messages.push(format!("Failed to parse {shown} : Unknown encoding"));
         return store::object();
     };
     match store::parse(text.as_bytes()) {
@@ -826,7 +832,7 @@ pub fn read_conf(env: &dyn Env, path: &str, messages: &mut Vec<String>) -> u64 {
             store::object()
         }
         Err(reason) => {
-            messages.push(format!("Failed to parse {path} : {reason}"));
+            messages.push(format!("Failed to parse {shown} : {reason}"));
             store::object()
         }
     }
@@ -1127,9 +1133,36 @@ pub fn resolve_with(
         ..Settings::default()
     };
 
+    // The host's file is read here, but its messages are reported where the
+    // merge reports them, after the game's file's.
+    let mut host_messages: Vec<String> = Vec::new();
+    let host = if args.host_conf.is_empty() {
+        store::object()
+    } else {
+        read_conf(
+            env,
+            &String::from_utf8_lossy(&args.host_conf),
+            &mut host_messages,
+        )
+    };
+
+    // The game's folder is known before anything is entered: the flag, else
+    // the host's file. Without either, the game's file is in the working
+    // directory, as it always was.
+    let folder = args
+        .game_folder
+        .clone()
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or_else(|| store::text_option(host, "gameFolder"));
+    let base_path = if folder.is_empty() {
+        CONF_FILE.to_string()
+    } else {
+        format!("{}/{CONF_FILE}", String::from_utf8_lossy(&folder))
+    };
+
     // The game's own mkxp.json; only its bindingNames are merged as a whole
     // object, and only this file's.
-    let base = read_conf(env, CONF_FILE, &mut messages);
+    let base = read_conf_as(env, &base_path, CONF_FILE, &mut messages);
     copy_object(root, base, "", &mut messages);
     let root_bindings = store::member(root, "bindingNames");
     let base_bindings = store::member(base, "bindingNames");
@@ -1141,16 +1174,7 @@ pub fn resolve_with(
     );
     store::release(base);
 
-    // The host's file, read before the game folder is entered.
-    let host = if args.host_conf.is_empty() {
-        store::object()
-    } else {
-        read_conf(
-            env,
-            &String::from_utf8_lossy(&args.host_conf),
-            &mut messages,
-        )
-    };
+    messages.append(&mut host_messages);
     copy_object(root, host, "", &mut messages);
     if let Some(folder) = args
         .game_folder
