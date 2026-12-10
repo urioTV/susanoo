@@ -1289,6 +1289,28 @@ libraries. The release engine archive uses the same binary per ABI.
 Each ABI keeps its own Ruby install and build directory
 (`runtime/ruby-android/install/<abi>`, `runtime/ruby-android/build-<abi>`).
 
+### Optional WASI guest bundle (`WASM=1`, packaging only)
+
+`WASM=1 ABIS=x86_64 ./android/compose/build-apk.sh` also builds the WASI guest
+with `crates/susanoo-guest/build-artifacts.sh` (`GUEST_ROOT`, default
+`target/wasm-guest`) and builds each `libsusanoo.so` with the `wasm-host`
+feature, so the library embeds the per-ABI AOT module and the Ruby stdlib.
+The build checks that both byte strings are inside the library. **Status:
+the embedding check currently fails** (exit 1): nothing in `susanoo-app/src`
+includes the generated module yet, so rustc drops the unused constants. The
+consumer line lands with the WASM JNI adapter. The default (`WASM=0`) is the
+native engine and is unchanged, and is the verified packaging path. Nothing in this path runs
+the guest: a `WASM=1` APK is packaged, not verified on a device.
+
+`susanoo-app/build.rs` (feature `wasm-host` only) stages the two inputs,
+`SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, into `OUT_DIR` as
+`SUSANOO_GUEST_AOT` and `SUSANOO_GUEST_STDLIB`, and writes
+`OUT_DIR/susanoo_wasm_bundle.rs` with `SUSANOO_GUEST_BUNDLED: bool`,
+`SUSANOO_GUEST_AOT_PATH`, `SUSANOO_GUEST_STDLIB_PATH`, `SUSANOO_GUEST_AOT` and
+`SUSANOO_GUEST_STDLIB` (byte slices). Set both inputs or neither; with neither,
+the bundle is empty and `SUSANOO_GUEST_BUNDLED` is `false`. The script reruns
+on changes to either variable or either input file.
+
 ### Publishing a GitHub release
 
 `main` is the development branch. Pushes to `main` and pull requests run CI

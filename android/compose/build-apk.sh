@@ -6,6 +6,7 @@
 #   nix develop .#default -c ./android/compose/build-apk.sh --install          # ... install on emulator
 #   ABIS=x86_64 PROFILE=debug ./android/compose/build-apk.sh --install         # emulator fast path
 #   ABIS=arm64-v8a ./android/compose/build-apk.sh                              # phones only
+#   WASM=1 ABIS=x86_64 ./android/compose/build-apk.sh                          # + embedded WASI guest
 #
 # This is the regular build entrypoint for the Compose app: Ruby (the mkxp-z
 # fork) for the target ABI, the Rust engine as libsusanoo.so, and Gradle for the
@@ -23,6 +24,12 @@
 #   API             Android API level for the native build (28)
 #   SERIAL          emulator for --install (emulator-5554; only emulator-* is allowed)
 #   STRIP           STRIP=0 keeps the native symbols
+#   WASM            WASM=0 (default): the native engine, unchanged. WASM=1 also
+#                   builds the WASI guest (crates/susanoo-guest/build-artifacts.sh),
+#                   embeds its AOT module and the Ruby stdlib into each
+#                   libsusanoo.so (feature `wasm-host`, build.rs), and checks
+#                   that the library carries them. Packaging only: nothing runs.
+#                   GUEST_ROOT (default target/wasm-guest) holds the guest build.
 #   BUILD_RUBY      BUILD_RUBY=0 refuses to build a missing Ruby instead of building it
 #   CARGO_TARGET_DIR  cargo's target directory (default: android/compose/out/target)
 #   SIGNING         debug (default): a debuggable APK signed with the project's
@@ -52,6 +59,14 @@ STRIP="${STRIP:-1}"
 BUILD_RUBY="${BUILD_RUBY:-1}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/target}"
 SIGNING="${SIGNING:-debug}"
+WASM="${WASM:-0}"
+case "$WASM" in
+  0 | 1) ;;
+  *)
+    echo "WASM=$WASM: use 0 or 1" >&2
+    exit 2
+    ;;
+esac
 case "$SIGNING" in
   debug | release) ;;
   *)
@@ -141,6 +156,19 @@ for abi in $ABIS; do
   printf '    ruby %s: %s (target_os %s)\n' "$abi" "$("$HOST_RUBY" --version | cut -d' ' -f1-2)" "$target_os"
 done
 
+# --- WASI guest (WASM=1) -----------------------------------------------------
+
+# One guest build for every ABI; each ABI gets its own AOT module and the stdlib
+# is shared. The tool prints tagged lines on stdout: artifact<TAB>abi<TAB>triple
+# <TAB>aot<TAB>stdlib (crates/susanoo-guest/build-artifacts.sh).
+wasm_artifacts=""
+if [ "$WASM" = 1 ]; then
+  say "WASI guest (WASM=1): $ABIS"
+  export GUEST_ROOT="${GUEST_ROOT:-$ROOT/target/wasm-guest}"
+  export GUEST_OUT="${GUEST_OUT:-$GUEST_ROOT/out}"
+  wasm_artifacts="$("$ROOT/crates/susanoo-guest/build-artifacts.sh" $ABIS)"
+fi
+
 # --- native build ------------------------------------------------------------
 
 rust_triple() {
@@ -189,12 +217,25 @@ for abi in $ABIS; do
       "$CARGO_TARGET_DIR/$triple/$PROFILE"/build/rb-sys-*
   fi
 
-  say "engine ($abi, $PROFILE)"
+  # WASM=1: the guest's AOT module and stdlib for this ABI are embedded by
+  # susanoo-app's build.rs (the `wasm-host` feature); WASM=0 changes nothing.
+  wasm_flag=()
+  wasm_env=()
+  aot=""
+  stdlib=""
+  if [ "$WASM" = 1 ]; then
+    IFS=$'\t' read -r _ _ _ aot stdlib < <(awk -F'\t' -v abi="$abi" '$1 == "artifact" && $2 == abi' <<<"$wasm_artifacts")
+    [ -s "$aot" ] && [ -s "$stdlib" ] || fail "no WASI guest artifacts for $abi (see build-artifacts.sh)"
+    wasm_flag=(--features wasm-host)
+    wasm_env=("SUSANOO_GUEST_AOT=$aot" "SUSANOO_GUEST_STDLIB=$stdlib")
+  fi
+  say "engine ($abi, $PROFILE${wasm_flag:+, WASI guest})"
   (cd "$ROOT" && \
+    env ${wasm_env[@]+"${wasm_env[@]}"} \
     RUBY="$wrapper" \
     RBCONFIG_target_os="$target_os" \
     CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
-    cargo ndk -t "$abi" -P "$API" build -p susanoo-app "${profile_flag[@]}")
+    cargo ndk -t "$abi" -P "$API" build -p susanoo-app "${profile_flag[@]}" ${wasm_flag[@]+"${wasm_flag[@]}"})
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo.so"
   [ -f "$built" ] || fail "cargo produced no $built"
@@ -214,6 +255,23 @@ for abi in $ABIS; do
       *) fail "$abi libsusanoo.so has an unexpected shared dependency: $lib" ;;
     esac
   done
+  if [ "$WASM" = 1 ]; then
+    # The guest is embedded bytes, not a file the app reads: its AOT module and
+    # stdlib must both be inside the library, byte for byte.
+    if ! python3 - "$dest/libsusanoo.so" "$aot" "$stdlib" <<'PY'; then
+import sys
+
+library = open(sys.argv[1], "rb").read()
+for name, path in (("AOT module", sys.argv[2]), ("stdlib", sys.argv[3])):
+    data = open(path, "rb").read()
+    if not data or data not in library:
+        sys.exit(f"the {name} is not embedded in {sys.argv[1]}")
+PY
+      fail "$dest/libsusanoo.so does not embed the WASI guest (was the wasm-host feature built?)"
+    fi
+    printf '    %s: WASI guest embedded (AOT %s MiB, stdlib %s MiB)\n' "$abi" \
+      "$(( $(stat -c %s "$aot") / 1048576 ))" "$(( $(stat -c %s "$stdlib") / 1048576 ))"
+  fi
   if [ -n "${SYMBOLS_DIR:-}" ]; then
     mkdir -p "$SYMBOLS_DIR/$abi"
     cp "$dest/libsusanoo.so" "$SYMBOLS_DIR/$abi/"
