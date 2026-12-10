@@ -1,0 +1,83 @@
+# The WASI guest's Ruby surface contract (tests/rbsurface/check.sh, wasm host).
+# Each line is one difference from baseline.txt that the guest is allowed to show,
+# under the category above it. Format: '< ' baseline, '> ' guest, as diff prints it.
+# Generated from the strict wasm dump; any change here must say why in the commit.
+
+# [ruby34] Ruby 3.4 vs the mkxp-z Ruby 3.1 (probed on both binaries: /tmp/rbcontract/probe*.rb)
+< SURFACE: probe Font dispose NoMethodError: undefined method `dispose' for #<Font:0xADDR> 
+< SURFACE: probe Font disposed? NoMethodError: undefined method `disposed?' for #<Font:0xADDR> 
+< SURFACE: probe Font dispose twice NoMethodError: undefined method `dispose' for #<Font:0xADDR> 
+< SURFACE: probe Font after dispose NoMethodError: undefined method `disposed?' for #<Font:0xADDR> 
+> SURFACE: probe Font dispose NoMethodError: undefined method 'dispose' for an instance of Font 
+> SURFACE: probe Font disposed? NoMethodError: undefined method 'disposed?' for an instance of Font 
+> SURFACE: probe Font dispose twice NoMethodError: undefined method 'dispose' for an instance of Font 
+> SURFACE: probe Font after dispose NoMethodError: undefined method 'disposed?' for an instance of Font 
+< SURFACE: probe Font#outline NoMethodError: undefined method `outline' for #<Font:0xADDR> 
+< SURFACE: probe Font#shadow NoMethodError: undefined method `shadow' for #<Font:0xADDR> 
+> SURFACE: probe Font#outline NoMethodError: undefined method 'outline' for an instance of Font 
+> SURFACE: probe Font#shadow NoMethodError: undefined method 'shadow' for an instance of Font 
+< SURFACE: imethod Kernel =~ 1 
+< SURFACE: imethod Kernel taint 0 
+< SURFACE: imethod Kernel tainted? 0 
+< SURFACE: imethod Kernel trust 0 
+< SURFACE: imethod Kernel untaint 0 
+< SURFACE: imethod Kernel untrust 0 
+< SURFACE: imethod Kernel untrusted? 0 
+< SURFACE: smethod Kernel Integer var(1) 
+> SURFACE: smethod Kernel Integer var(3) 
+> SURFACE: imethod String append_as_bytes var(1) 
+> SURFACE: imethod String byteindex var(1) 
+> SURFACE: imethod String byterindex var(1) 
+> SURFACE: imethod String bytesplice var(1) 
+> SURFACE: imethod String dedup 0 
+> SURFACE: imethod String dup 0 
+> SURFACE: smethod String new var(1) 
+
+# [wasi-syscall] WASI build: Kernel#syscall is the unimplemented stub (arity 0, NotImplementedError)
+< SURFACE: smethod Kernel syscall var(1) 
+> SURFACE: smethod Kernel syscall 0 
+
+# [wasi-ffi] WASI: no FFI (miniffi is not compiled for wasi: crates/susanoo-ruby/src/lib.rs)
+< SURFACE: class MiniFFI < Object 
+< SURFACE: ancestor MiniFFI Object 
+< SURFACE: ancestor MiniFFI Kernel 
+< SURFACE: ancestor MiniFFI BasicObject 
+< SURFACE: imethod MiniFFI Call var(1) 
+< SURFACE: imethod MiniFFI call var(1) 
+< SURFACE: probe Win32API.new('libc.so.6', 'strlen', 'p', 'i') MiniFFI 
+< SURFACE: probe Win32API.new() ArgumentError: wrong number of arguments (given 0, expected 2..4) 
+< SURFACE: probe Win32API.new 1 arg ArgumentError: wrong number of arguments (given 1, expected 2..4) 
+< SURFACE: probe Win32API#call Integer 6 
+< SURFACE: probe Win32API#call argc RuntimeError: wrong number of parameters: expected 1, got 0 
+< SURFACE: probe Win32API missing symbol RuntimeError: /nix/store/pqyiidz5mi73wv5f91d48s9plcqyj5bz-glibc-2.44-57/lib/libc.so.6: undefined symbol: no_such_symbol_xyz 
+> SURFACE: missing Win32API NameError 
+> SURFACE: probe Win32API.new('libc.so.6', 'strlen', 'p', 'i') NameError: uninitialized constant Win32API 
+> SURFACE: probe Win32API.new() NameError: uninitialized constant Win32API 
+> SURFACE: probe Win32API.new 1 arg NameError: uninitialized constant Win32API 
+
+# [wasi-fs] WASI: no /tmp mount, only /game (ro) and /data (rw) (crates/susanoo-app/src/wasm_host/mod.rs)
+< SURFACE: probe save_data Integer 16 
+> SURFACE: probe save_data Errno::ENOENT: No such file or directory @ rb_sysopen - /tmp/susanoo-surface-save.bin 
+< SURFACE: probe f.write/read Array String "abc123",nil,Integer 6,true,Integer 6 
+< SURFACE: probe f.seek Array String "bc",Integer 3 
+< SURFACE: probe File.delete Integer 1 
+> SURFACE: probe f.write/read Errno::ENOENT: No such file or directory @ rb_sysopen - /tmp/susanoo-surface-io.txt 
+> SURFACE: probe f.seek Errno::ENOENT: No such file or directory @ rb_sysopen - /tmp/susanoo-surface-io.txt 
+> SURFACE: probe File.delete Errno::ENOENT: No such file or directory @ apply2files - /tmp/susanoo-surface-io.txt 
+
+# [wasi-net] WASI: no network (crates/susanoo-app/src/http_host.rs, 'network unavailable')
+< SURFACE: probe HTTPLite.get no network MKXPError: Failed to GET http://127.0.0.1:1/nothing (io: Connection refused (os error 111)) 
+< SURFACE: probe HTTPLite.get bad url MKXPError: Failed to GET not a url (http: invalid uri character) 
+> SURFACE: probe HTTPLite.get no network MKXPError: Failed to GET http://127.0.0.1:1/nothing (network unavailable) 
+> SURFACE: probe HTTPLite.get bad url MKXPError: Failed to GET not a url (network unavailable) 
+
+# [wasi-host] WASI host values: data directory is the /data mount; no USER/LANG in the guest env; no sysconf memory
+< SURFACE: probe System.data_directory String "<xdg>/Susanoo Surface/" 
+> SURFACE: probe System.data_directory String "/data" 
+< SURFACE: probe System.user_language String "<value>" 
+< SURFACE: probe System.user_name String "<value>" 
+> SURFACE: probe System.user_language String "" 
+> SURFACE: probe System.user_name String "" 
+< SURFACE: probe System.memory Integer <n> 
+> SURFACE: probe System.memory Integer 0 
+

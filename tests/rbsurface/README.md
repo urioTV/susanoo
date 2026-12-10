@@ -22,6 +22,50 @@ finish yet — creating an RGSS3 `Window` needs a shadow renderer and the
 headless desktop has no Vulkan adapter for it — so the VX surface is covered by
 the emulator goldens until that is sorted out.
 
+## Two hosts, two verdicts
+
+`check.sh` compares the dump with the baseline on the host it names:
+
+    nix develop .#default -c tests/rbsurface/check.sh                  # wasm (default)
+    SURFACE_HOST=native nix develop .#default -c tests/rbsurface/check.sh
+    nix develop .#default -c tests/rbsurface/check.sh --strict          # wasm, raw
+
+- **native** is strict: after the machine-value normalisation (`System.nproc`,
+  `memory`, `user_name`, `user_language`: presence kept) the dump must equal the
+  baseline. It passes today (1038 lines).
+- **wasm** is the WASI guest, which runs Ruby 3.4 with a WASI feature set. Its
+  differences are listed in `wasm-contract.txt`, one `<`/`>` line each with its
+  category, and the verdict is that the changed lines are exactly the list. A
+  new difference fails; a listed one that disappears fails too (the list would
+  be stale). `--strict` prints the full wasm difference and fails while any
+  contract line exists: that is the strict WASM path, and it is red on purpose.
+
+### The contract: what the wasm difference is
+
+Each category is proved, not assumed. Ruby-level facts come from one probe run
+on the mkxp-z Ruby 3.1 binary (`runtime/ruby-host/install/bin/ruby`, the native
+engine's Ruby) and on Ruby 3.4.13 (`nixpkgs#ruby_3_4`), so the difference is
+the interpreter's, not the engine's. The engine-level facts are code facts.
+
+| category | lines | what it is | proof |
+|---|---|---|---|
+| `ruby34` | 28 | Ruby 3.4 core: the `taint`/`trust` family and `Kernel#=~` are gone; `String#dedup`, `dup`, `byteindex`, `byterindex`, `bytesplice`, `append_as_bytes` and `String.new` are defined; `Kernel.Integer` takes `(arg, base, exception:)`; `NoMethodError` says `for an instance of Font` | identical probe (`/tmp/rbcontract/probe.rb`, `probe2.rb`, `probe3.rb`): the 3.1 binary and Ruby 3.4.13 print the 3.1 and 3.4 forms respectively |
+| `wasi-syscall` | 2 | `Kernel#syscall` is the unimplemented stub (arity 0, `NotImplementedError: syscall() function is unimplemented on this machine`) | run on the guest: `probe.sys` `[] 0` and the `NotImplementedError` text (`/tmp/wt-probe-wasm.txt`) |
+| `wasi-ffi` | 16 | no `MiniFFI`/`Win32API`: the module is not compiled for `wasi` | `crates/susanoo-ruby/src/lib.rs`: `#[cfg(not(target_os = "wasi"))] miniffi::define` |
+| `wasi-fs` | 8 | no `/tmp` in the guest: the guest mounts `/game` (read-only) and `/data` (writable) only; `save_data`, `File.open` and `File.delete` on `/tmp` fail with `ENOENT` | `crates/susanoo-app/src/wasm_host/mod.rs`: `preopened_dir` for `/game` and `/data` only |
+| `wasi-net` | 4 | no network: `HTTPLite` answers `network unavailable` | `crates/susanoo-app/src/http_host.rs`: `#[cfg(target_os = "wasi")] perform` |
+| `wasi-host` | 8 | `System.data_directory` is `/data`; `user_name` and `user_language` are empty (the guest env has `HOME`, `XDG_DATA_HOME`, `RUBYLIB` and no `USER`/`LANG`); `memory` is 0 (no `sysconf` on wasi) | `wasm_host/mod.rs` env list; `system_host.rs` (`sysconf_megabytes` is `None` on wasi, `user_name` reads `$USER`/`$LOGNAME`) |
+
+What is **not** in the contract: `Graphics.update` (the companion's wrapper
+passes its arguments on, `4245de3`) and `System.nproc` (a count, normalised).
+The `wasm` default therefore fails on any new line, and `--strict` shows the
+whole list.
+
+Not checked: the causes of the Ruby 3.4 items are proved on the interpreter
+level, not on the guest binary; the WASI items are proved by code and mount
+configuration, not by a probe on each item (except `syscall`).
+
+
 The dump runs headless (no display server) and passes
 `SUSANOO_RENDER=shadow`; the Vulkan loader finds the host's driver through
 `LD_LIBRARY_PATH`, as `rs-test-gpu` does.
