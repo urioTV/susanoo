@@ -109,9 +109,14 @@ CASE = {
       frame = Graphics.snap_to_bitmap
       show("bitmap.drawn", [frame.get_pixel(3, 4), frame.get_pixel(9, 9)])
 
-      Graphics.screenshot("screen.png")
-      back = Bitmap.new("screen.png")
-      show("bitmap.screenshot", [back.width, back.height])
+      # Written under System.data_directory (the writable save root): the game
+      # folder is read-only to a guest. A Bitmap loads names from the game only,
+      # so the size is read back from the PNG header (IHDR: width, height).
+      shot = File.join(System.data_directory, "screen.png")
+      Dir.mkdir(System.data_directory) rescue nil
+      Graphics.screenshot(shot)
+      head = File.binread(shot, 24)
+      show("bitmap.screenshot", head.byteslice(16, 8).unpack("NN"))
       show("bitmap.max_size", Bitmap.max_size > 0)
       System.puts("RUNNER: end bitmap")
     RUBY

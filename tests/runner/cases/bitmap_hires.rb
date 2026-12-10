@@ -17,8 +17,28 @@
 #                           as the host's pixel path always did; raw_data does
 #                           not)
 #   bitmap_hires.no_file    an image with no "Hires/" counterpart has no twin
+# The images the twin loads are shipped in the game folder (`files` below, made
+# host-side by make.rb): a Bitmap loads a name through the game's file system
+# only, and a guest's game folder is read-only, so the fixture cannot write
+# them. What it writes goes to System.data_directory, the writable save root,
+# and the write is checked here (the file must exist with the picture's size).
+require "zlib"
+def png_rgba(width, height, rgba)
+  raw = ("\x00".b + rgba.b * width) * height
+  chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [Zlib.crc32(type + data)].pack("N") }
+  "\x89PNG\r\n\x1a\n".b + chunk.("IHDR", [width, height, 8, 6, 0, 0, 0].pack("NNCCCCC")) +
+    chunk.("IDAT", Zlib::Deflate.deflate(raw)) + chunk.("IEND", "")
+end
+RED = [255, 0, 0, 255].pack("C4")
+GREEN = [0, 255, 0, 255].pack("C4")
+
 CASE = {
   "mkxp" => %({ "enableHires": true }),
+  "files" => {
+    "marker.png" => png_rgba(2, 2, GREEN),
+    "Hires/marker.png" => png_rgba(2, 2, RED),
+    "plain.png" => png_rgba(2, 2, GREEN),
+  },
   "sections" => [
     [1, "BitmapHires", <<~'RUBY']
       def show(label, value); System.puts("RUNNER: #{label} #{value.inspect}"); end
@@ -41,22 +61,20 @@ CASE = {
       gone.dispose
       show("bitmap_hires.dispose", [gone.disposed?, gone.hires.disposed?, raised { gone.hires.width }])
 
-      # The lores image is red; its "Hires/" counterpart is green.
-      Dir.mkdir("Hires") rescue nil
-      red = Bitmap.new(2, 2)
-      red.fill_rect(0, 0, 2, 2, Color.new(255, 0, 0, 255))
-      red.to_file("Hires/marker.png")
-      green = Bitmap.new(2, 2)
-      green.fill_rect(0, 0, 2, 2, Color.new(0, 255, 0, 255))
-      green.to_file("marker.png")
+      # The lores image is green; its "Hires/" counterpart is red. The files
+      # are the game's own (`files`); the writes below go to the save root.
+      dir = System.data_directory
+      Dir.mkdir(dir) rescue nil
+      written = Bitmap.new(2, 2)
+      written.fill_rect(0, 0, 2, 2, Color.new(255, 0, 0, 255))
+      written.to_file(File.join(dir, "marker.png"))
+      raise "bitmap_hires: to_file wrote no file" unless File.size(File.join(dir, "marker.png")) > 0
       loaded = Bitmap.new("marker.png")
       show("bitmap_hires.file", [loaded.width, loaded.disposed?,
                                  loaded.raw_data.byteslice(0, 4).bytes,
                                  loaded.get_pixel(0, 0), loaded.hires.get_pixel(0, 0)])
 
-      # A second file with no "Hires/" counterpart.
-      plain = Bitmap.new(2, 2)
-      plain.to_file("plain.png")
+      # An image with no "Hires/" counterpart.
       without = Bitmap.new("plain.png")
       show("bitmap_hires.no_file", [without.width, without.hires])
       System.puts("RUNNER: end bitmap_hires")
