@@ -125,6 +125,7 @@ pub fn define(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Er
     typed::define_values(ruby)?;
     let susanoo = ruby.define_module("Susanoo")?;
     susanoo.define_singleton_method("engine", function!(engine_name, 0))?;
+    susanoo.define_singleton_method("guest?", function!(guest, 0))?;
     etc::define(ruby)?;
     table::define(ruby)?;
     audio::define(ruby)?;
@@ -147,4 +148,18 @@ pub fn define(ruby: &Ruby, engine: &'static engine::EngineRuby) -> Result<(), Er
 /// `Susanoo.engine`: which side answered, for scripts and tests.
 fn engine_name() -> &'static str {
     "rust"
+}
+
+/// `Susanoo.guest?`: whether the engine is the WASI guest rather than the
+/// native VM. A game cannot observe the difference in its RGSS surface; tests
+/// use it to declare the differences a WASI host deliberately has (no network,
+/// its own mounts) instead of mistaking them for regressions.
+#[cfg(target_os = "wasi")]
+fn guest() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn guest() -> bool {
+    false
 }

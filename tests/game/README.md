@@ -40,7 +40,8 @@ card to tap. For a run by hand, the folder still appears in the library after
 ## What the RGSS1 game checks
 
 Boot metadata; `rust_ruby` (a class defined in Rust, `Susanoo.engine`);
-`http` (HTTPS through the host, needs network); looping OGG BGM and its
+`http` (HTTPS through the host, needs network; the WASI guest has none and is
+checked to refuse it instead); looping OGG BGM and its
 position; BGS, ME, repeated and pitched SE; BGM fade; mono MP3; MIDI with a
 CC#111 loop marker (the bundled GeneralUser GS bank); a missing-file error;
 an OGV movie; images pixel by pixel (PNG, JPEG, BMP, GIF, `to_file`);

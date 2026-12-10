@@ -54,11 +54,27 @@ begin
     raise "Susanoo.engine is #{Susanoo.engine.inspect}" unless Susanoo.engine == "rust"
   end
 
-  # HTTPLite through the host (ureq with TLS). Needs the network.
+  # HTTPLite through the host (ureq with TLS). The native engine needs the
+  # network; the WASI guest has none by design (`http_host`'s wasi branch answers
+  # "network unavailable"), and that refusal is what is checked there, so a
+  # guest that suddenly reached the network is a regression too.
   sanity("http") do
-    res = HTTPLite.get("https://www.google.com/generate_204")
-    raise "status #{res[:status]}" unless res[:status] == 204
-    System.puts("SANITY: INFO http headers=#{res[:headers].keys.first(3).inspect}")
+    if Susanoo.guest?
+      failed = nil
+      begin
+        HTTPLite.get("https://www.google.com/generate_204")
+      rescue Exception => e
+        failed = e
+      end
+      raise "the WASI guest reached the network" unless failed
+      raise "unexpected offline error #{failed.class}: #{failed.message}" unless
+        failed.message.include?("network unavailable")
+      System.puts("SANITY: INFO http wasi=offline #{failed.class}: #{failed.message}")
+    else
+      res = HTTPLite.get("https://www.google.com/generate_204")
+      raise "status #{res[:status]}" unless res[:status] == 204
+      System.puts("SANITY: INFO http headers=#{res[:headers].keys.first(3).inspect}")
+    end
   end
 
   sanity("bgm") do
@@ -439,16 +455,25 @@ begin
   # Game.rxdata there, and Infinite Fusion's MultiSaves adds slots ("File A",
   # "Auto 1") and backups. A save must never land in the game folder, which
   # Susanoo keeps read-only, and the launcher counts what is left behind.
+  #
+  # The game folder is measured directly, before and after the writes: a bare
+  # `File.file?` name would be answered by the save overlay from the save root
+  # (crates/susanoo-ruby/src/filesystem.rs), so it can never show a leak. The
+  # native engine enters the game folder (`.`); the WASI guest has it at
+  # `/game`, one of its preopens.
   sanity("saves") do
     dir = System.data_directory
     raise "data_directory is not a directory: #{dir}" unless File.directory?(dir)
+    game = [".", "/game"].find { |root| File.file?(File.join(root, "Game.ini")) }
+    raise "cannot find the game folder (tried '.', '/game')" unless game
+    before = Dir.children(game).sort
     names = ["Game.rxdata", "File A.rxdata", "Auto 1.rxdata", "Backup000.rxdata"]
-    names.each { |n| File.open(dir + "/" + n, "wb") { |f| f.write("PAYLOAD") } }
-    missing = names.reject { |n| File.file?(dir + "/" + n) }
+    names.each { |n| File.open(File.join(dir, n), "wb") { |f| f.write("PAYLOAD") } }
+    missing = names.reject { |n| File.file?(File.join(dir, n)) }
     raise "not written: #{missing.join(', ')}" unless missing.empty?
-    leaked = names.select { |n| File.file?(n) }
+    leaked = (Dir.children(game).sort - before) & names
     raise "written into the game folder: #{leaked.join(', ')}" unless leaked.empty?
-    System.puts("SANITY: INFO saves dir=#{dir}")
+    System.puts("SANITY: INFO saves dir=#{dir} game=#{game}")
   end
 
   # A sprite's source rectangle: `bitmap=` makes it the whole bitmap (as mkxp
