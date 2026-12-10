@@ -19,6 +19,19 @@ The host uses the same wgpu renderer as the native engine, not a second copy of
 the RGSS drawing implementation. Tilemap atlas commands use the little-endian
 codec in `susanoo-app/src/atlas_codec.rs`.
 
+Where the picture goes is the host's choice. A frontend that pulls frames (the
+libretro core, `examples/run_guest.rs`) reads the composed screen back once per
+frame with `render::capture_screen_rgba`; the import's `frame_present` answers
+`false` there and nothing is presented. A host with a platform surface (the
+standalone Android application) gets the picture directly: `frame_present`
+presents it through `render::present_guest_frame` and `main_surface`, from the
+renderer's device to the `ANativeWindow`, with no CPU readback. Such a host
+also owns the surface's lifetime, so it re-presents the last picture after a
+new or resized surface with `wasm_host::gpu::repaint` (whether it is due:
+`surface_renewed`) instead of stepping the guest for it. The surface probe must
+finish before the guest's device opens (`docs/renderer.md`, *A WASI guest's
+picture*).
+
 The development host uses Wasmtime and WASI Preview 1. The game folder is
 mounted read-only at `/game`, separate data at `/data`, and the pinned Ruby
 standard library at `/usr`. The experimental checkpoint captures linear memory, the guest monotonic

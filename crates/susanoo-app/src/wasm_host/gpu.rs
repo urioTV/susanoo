@@ -1,11 +1,54 @@
 //! Checked, synchronous access to the native renderer. Guest addresses are
 //! wasm32 byte offsets, never host pointers.
+//!
+//! # The guest's picture
+//!
+//! A guest never touches a device: it describes a frame and asks the host to
+//! show it (`frame_present`). On the standalone Android application that is a
+//! present into the `ANativeWindow` of the host's `SurfaceView`, through the
+//! same renderer and surface lifecycle the native engine uses
+//! (`crate::render::present_guest_frame`, `main_surface`): the picture goes from
+//! the renderer's device to the surface and is never read back into CPU memory.
+//! A host without a platform surface (the libretro core, the developer
+//! `run_guest` tool) keeps pulling the picture itself, as before.
+//!
+//! The host owns the surface's lifetime, so two things live here for it:
+//! [`repaint`] shows the last composed picture again after the platform surface
+//! came back or changed size, and [`surface_renewed`] says whether that is due.
+//! Both are no-ops for a host that pulls frames instead. [`install`] is called
+//! once when a host installs these imports, which is where the process becomes
+//! a guest's host.
 
 use wasmtime::{Caller, Linker, Memory, Result};
 
 use crate::render::{self, RenderQuad, bitmap_api as bitmap, scene};
 
 const GPU: &str = "susanoo_gpu";
+
+/// Marks this process's renderer as a WASI guest's own (`render::guest_host`).
+/// A host that installs these imports is stepping the guest and can present its
+/// pictures itself; nothing in the guest's imports reaches a frontend's sink.
+pub(super) fn install() {
+    crate::render::mark_guest_host();
+}
+
+/// Shows the last picture the guest composed again after the platform surface
+/// was replaced or resized, without stepping the guest. Yes only when a
+/// repaint was actually due and reached the surface.
+///
+/// Host-facing API: the standalone host calls it from its own loop once the
+/// guest is stepping. `wasm_host/mod.rs` may re-export it (`pub use gpu::repaint`).
+#[allow(dead_code)]
+pub fn repaint() -> bool {
+    crate::render::repaint_guest_frame()
+}
+
+/// Whether the platform surface is missing the guest's last picture (a new
+/// surface or a new size): the host calls [`repaint`] then.
+#[allow(dead_code)]
+pub fn surface_renewed() -> bool {
+    crate::render::surface_renewed()
+}
 
 fn memory<T>(c: &mut Caller<'_, T>) -> Result<Memory> {
     c.get_export("memory")
@@ -62,6 +105,7 @@ fn quad<T>(c: &mut Caller<'_, T>, ptr: u32) -> Result<RenderQuad> {
 }
 
 pub(super) fn link<T: 'static>(linker: &mut Linker<T>) -> Result<()> {
+    install();
     linker.func_wrap(
         GPU,
         "bitmap_create",
@@ -213,7 +257,9 @@ pub(super) fn link<T: 'static>(linker: &mut Linker<T>) -> Result<()> {
     linker.func_wrap(GPU, "frame_snapshot", scene::snapshot)?;
     linker.func_wrap(GPU, "frame_keep", scene::keep)?;
     linker.func_wrap(GPU, "frame_transition", scene::transition)?;
-    linker.func_wrap(GPU, "frame_present", || i32::from(render::present()))?;
+    linker.func_wrap(GPU, "frame_present", || {
+        i32::from(render::present_guest_frame())
+    })?;
     linker.func_wrap(GPU, "frame_swap_interval", render::swap_interval)?;
     Ok(())
 }
