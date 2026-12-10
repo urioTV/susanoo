@@ -452,8 +452,11 @@ if defined?(Graphics) && Graphics.respond_to?(:update)
   class << Graphics
     unless method_defined?(:susanoo_update_without_companion)
       alias_method :susanoo_update_without_companion, :update
-      def update
-        susanoo_update_without_companion
+      # Graphics.update takes what the engine's own took (none in RGSS1, and
+      # the engine ignores what it is given): the wrapper passes it on, so a
+      # script that calls it with an argument behaves as before the companion.
+      def update(*args)
+        susanoo_update_without_companion(*args)
         SusanooCompanion.tick
       end
     end
