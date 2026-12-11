@@ -231,8 +231,8 @@ pub(crate) fn frame_boundary() {
         return;
     }
     // A host-driven fast-forward: the game keeps running inside one host step, and only every `FAST_EVERY`-th frame
-    // boundary hands the picture back. The game's own loop, its input and its clock run for every frame — nothing inside
-    // the game is skipped; only the host's per-frame work (the fiber switch, the readback, the picture) is thinned out.
+    // boundary hands the picture back. Not used by the shipped host yet: batching costs the guest its memory safety (see
+    // `susanoo_guest_fast`).
     let every = FAST_EVERY.get();
     if every > 1 {
         let skip = FAST_SKIP.get();
