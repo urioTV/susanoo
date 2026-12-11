@@ -62,6 +62,13 @@ fn main() -> Result<()> {
                 .and_then(|path| std::fs::read_to_string(path).ok());
             let preload = preload.as_deref().or(smoke.then_some("WASM_SMOKE = true"));
             let mut game = Game::boot(&module, mounts, &[], preload)?;
+            // A host-driven fast-forward, as PokeDaisy's core export sets it: steps per host hand-back.
+            if let Some(every) = std::env::var("SUSANOO_GUEST_FAST")
+                .ok()
+                .and_then(|v| v.parse::<i32>().ok())
+            {
+                game.fast_forward(every)?;
+            }
             // Fixed identity for the same-build smoke fixture only; the
             // production frontend must bind to actual content fingerprints.
             let test_identity = [0x55; 32];

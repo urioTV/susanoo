@@ -169,10 +169,8 @@ pub fn screen_size() -> [i32; 2] {
         .sc_res_lores
 }
 
-/// A host-driven fast-forward: draw one step in [present_every] and run the rest without a picture (0 or 1 draws every
-/// step). The game's own loop, its input and its clock run every step, so nothing inside the game is skipped — the host
-/// paces the steps and the picture is thinned out, which is what makes a ternary speed possible without the game's own
-/// speed-up (whose skipped `Graphics.update` corrupts the guest's heap).
+/// Hands pacing to the host, or returns to the engine's configured pacing.
+/// The host must not compete with the engine's sleeps or late-frame skipping.
 pub fn set_fast_forward(present_every: i32) {
     let mut graphics = STATE
         .lock()
@@ -180,8 +178,7 @@ pub fn set_fast_forward(present_every: i32) {
     graphics.set_fast_forward(present_every);
 }
 
-/// Hands pacing to the host, or returns to the engine's configured pacing.
-/// The host must not compete with the engine's sleeps or late-frame skipping.
+/// The host pacing switch (see [`set_external_pacing`]).
 pub fn set_external_pacing(enabled: bool) {
     let mut graphics = STATE
         .lock()

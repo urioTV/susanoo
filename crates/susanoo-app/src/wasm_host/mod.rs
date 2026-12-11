@@ -363,10 +363,12 @@ impl Game {
     /// Draws one step in [present_every], running the rest without a picture (0 or 1 = every step is drawn). The steps
     /// themselves still happen — the game's loop, its input and its clock — so nothing is skipped inside the game.
     pub fn fast_forward(&mut self, present_every: i32) -> Result<()> {
-        if let Some(fast) = &self.fast {
-            fast.call(&mut self.store, present_every)?;
-        }
-        Ok(())
+        let Some(fast) = &self.fast else {
+            return Err(wasmtime::Error::msg(
+                "this module has no susanoo_guest_fast (built before the host-driven fast-forward)",
+            ));
+        };
+        fast.call(&mut self.store, present_every)
     }
 
     /// The frame rate the game asks the host to use.

@@ -58,6 +58,10 @@ thread_local! {
     static ARGUMENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static STATUS: RefCell<String> = const { RefCell::new(String::new()) };
     static FRAME_BOUNDARY: Cell<bool> = const { Cell::new(false) };
+    /// A host-driven fast-forward: how many more frame boundaries to run before handing one back (`0` = hand back each).
+    static FAST_SKIP: Cell<u32> = const { Cell::new(0) };
+    /// The fast-forward's frames per hand-back, so the skipped ones can be counted again.
+    static FAST_EVERY: Cell<u32> = const { Cell::new(0) };
 }
 
 /// The Ruby half of the stepping: the game's fiber and the transfers.
@@ -226,6 +230,18 @@ pub(crate) fn frame_boundary() {
     if !GUEST.with(|guest| guest.borrow().is_some()) {
         return;
     }
+    // A host-driven fast-forward: the game keeps running inside one host step, and only every `FAST_EVERY`-th frame
+    // boundary hands the picture back. The game's own loop, its input and its clock run for every frame — nothing inside
+    // the game is skipped; only the host's per-frame work (the fiber switch, the readback, the picture) is thinned out.
+    let every = FAST_EVERY.get();
+    if every > 1 {
+        let skip = FAST_SKIP.get();
+        if skip > 0 {
+            FAST_SKIP.set(skip - 1);
+            return;
+        }
+        FAST_SKIP.set(every - 1);
+    }
     // SAFETY: the frame cycle runs on the VM's thread, inside the game's fiber.
     let ruby = unsafe { Ruby::get_unchecked() };
     FRAME_BOUNDARY.set(true);
@@ -323,10 +339,14 @@ pub extern "C" fn susanoo_guest_step() -> c_int {
     next
 }
 
-/// A host-driven fast-forward: draw one step in `present_every`, running the rest without a picture (0 turns it off).
+/// A host-driven fast-forward: run [frames_per_step] game frames inside one host step and hand back the last one. The
+/// game's loop, its input and its clock run for every frame, so nothing inside the game is skipped. 1 turns it off.
 #[unsafe(no_mangle)]
-pub extern "C" fn susanoo_guest_fast(present_every: c_int) {
-    crate::graphics_host::set_fast_forward(present_every);
+pub extern "C" fn susanoo_guest_fast(frames_per_step: c_int) {
+    let every = frames_per_step.max(1) as u32;
+    FAST_EVERY.set(every);
+    FAST_SKIP.set(every - 1);
+    crate::graphics_host::set_fast_forward(0);
 }
 
 /// A key the host's pad changed, as the native host posts it.
