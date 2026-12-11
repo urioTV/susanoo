@@ -323,6 +323,12 @@ pub extern "C" fn susanoo_guest_step() -> c_int {
     next
 }
 
+/// A host-driven fast-forward: draw one step in `present_every`, running the rest without a picture (0 turns it off).
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_guest_fast(present_every: c_int) {
+    crate::graphics_host::set_fast_forward(present_every);
+}
+
 /// A key the host's pad changed, as the native host posts it.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_guest_key(scancode: c_int, pressed: c_int) {

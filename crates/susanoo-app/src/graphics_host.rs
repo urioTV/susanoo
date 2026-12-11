@@ -169,6 +169,17 @@ pub fn screen_size() -> [i32; 2] {
         .sc_res_lores
 }
 
+/// A host-driven fast-forward: draw one step in [present_every] and run the rest without a picture (0 or 1 draws every
+/// step). The game's own loop, its input and its clock run every step, so nothing inside the game is skipped — the host
+/// paces the steps and the picture is thinned out, which is what makes a ternary speed possible without the game's own
+/// speed-up (whose skipped `Graphics.update` corrupts the guest's heap).
+pub fn set_fast_forward(present_every: i32) {
+    let mut graphics = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    graphics.set_fast_forward(present_every);
+}
+
 /// Hands pacing to the host, or returns to the engine's configured pacing.
 /// The host must not compete with the engine's sleeps or late-frame skipping.
 pub fn set_external_pacing(enabled: bool) {
@@ -334,6 +345,8 @@ struct Graphics {
     limiter: Limiter,
     // Host policy, independent of the limiter rebuilt by CREATE and edited by APPLY_SPEED.
     external_pacing: bool,
+    /// A host-driven fast-forward: present one step in this many, running the rest without drawing (0 = off).
+    present_every: i32,
     applied_speed: f32,
     /// Presentations fast-forward has skipped in a row (`SKIP_FLOOR`).
     skipped: u32,
@@ -375,6 +388,7 @@ impl Default for Graphics {
             last_avg: 0.0,
             limiter: Limiter::new(DEF_FRAMERATE),
             external_pacing: false,
+            present_every: 0,
             applied_speed: 1.0,
             skipped: 0,
             sync_to_refresh: false,
@@ -499,6 +513,12 @@ impl Graphics {
 
     fn scale(&self) -> f64 {
         (self.win_size[1] as f64 / self.backing_scale) / self.sc_res[1] as f64
+    }
+
+    fn set_fast_forward(&mut self, present_every: i32) {
+        self.present_every = present_every.max(0);
+        self.skipped = 0;
+        self.limiter.reset_adjust();
     }
 
     fn set_external_pacing(&mut self, enabled: bool) {
@@ -821,6 +841,17 @@ impl Graphics {
         if self.frozen {
             return frame_step::FROZEN;
         }
+        // A host that asked for a fast-forward gets one drawn step in `present_every`: the game's own loop, its input and
+        // its clock run every time, only the picture is thinned out (the host paces the steps itself).
+        if self.present_every > 1 {
+            if self.skipped + 1 < self.present_every as u32 {
+                self.frame_count += 1;
+                self.skipped += 1;
+                return frame_step::SKIPPED;
+            }
+            self.skipped = 0;
+            return frame_step::DRAW;
+        }
         if self.limiter.frame_skip_required() {
             let fast_forwarding = self.applied_speed > 1.0 && self.skipped < SKIP_FLOOR;
             if self.use_frame_skip || fast_forwarding {
@@ -883,6 +914,25 @@ mod tests {
         ];
         g.execute(&r, &mut Reply::default()).unwrap();
         g
+    }
+
+    #[test]
+    fn a_host_fast_forward_draws_one_step_in_n() {
+        let mut g = Graphics::default();
+        g.set_external_pacing(true);
+        g.present_every = 3;
+        let mut steps = Vec::new();
+        for _ in 0..9 {
+            steps.push(g.update_step());
+        }
+        let drawn = steps.iter().filter(|s| **s == frame_step::DRAW).count();
+        assert_eq!(drawn, 3, "one drawn step in three: {steps:?}");
+        g.present_every = 0;
+        steps.clear();
+        for _ in 0..3 {
+            steps.push(g.update_step());
+        }
+        assert_eq!(steps.iter().filter(|s| **s == frame_step::DRAW).count(), 3);
     }
 
     #[test]

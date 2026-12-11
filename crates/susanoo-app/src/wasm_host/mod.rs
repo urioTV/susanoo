@@ -130,6 +130,8 @@ pub struct Game {
     reset: TypedFunc<(), ()>,
     can_snapshot: TypedFunc<(), i32>,
     asyncify: TypedFunc<(), i32>,
+    /// `susanoo_guest_fast`: a host-driven fast-forward (absent in a module built before it).
+    fast: Option<TypedFunc<i32, ()>>,
     stack: wasmtime::Global,
     root_stack: i32,
     clock: Clock,
@@ -253,6 +255,9 @@ impl Game {
             reset: instance.get_typed_func(&mut store, "susanoo_guest_reset")?,
             can_snapshot: instance.get_typed_func(&mut store, "susanoo_guest_can_snapshot")?,
             asyncify: instance.get_typed_func(&mut store, "asyncify_get_state")?,
+            fast: instance
+                .get_typed_func(&mut store, "susanoo_guest_fast")
+                .ok(),
             stack,
             root_stack,
             clock,
@@ -353,6 +358,15 @@ impl Game {
             i32::from_le_bytes(*w).max(1) as u32,
             i32::from_le_bytes(*h).max(1) as u32,
         ))
+    }
+
+    /// Draws one step in [present_every], running the rest without a picture (0 or 1 = every step is drawn). The steps
+    /// themselves still happen — the game's loop, its input and its clock — so nothing is skipped inside the game.
+    pub fn fast_forward(&mut self, present_every: i32) -> Result<()> {
+        if let Some(fast) = &self.fast {
+            fast.call(&mut self.store, present_every)?;
+        }
+        Ok(())
     }
 
     /// The frame rate the game asks the host to use.

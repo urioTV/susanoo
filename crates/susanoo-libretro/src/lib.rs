@@ -748,6 +748,26 @@ pub extern "C" fn retro_unload_game() {
     guarded((), "retro_unload_game", unload);
 }
 
+/// A host-driven fast-forward: draw one step in `present_every`, running the rest without a picture (0 turns it off).
+/// PokeDaisy's Susanoo backend paces its own steps and asks for this (its `pk_susanoo.c` resolves it like the state file
+/// functions); a frontend that paces `retro_run` itself leaves it at 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_libretro_fast(present_every: i32) -> i32 {
+    guarded(0, "susanoo_fast", || {
+        let mut slot = core();
+        let Some(core) = slot.as_mut() else {
+            return -1;
+        };
+        match core.guest.session.game().fast_forward(present_every) {
+            Ok(()) => 0,
+            Err(error) => {
+                log(log_level::WARN, &format!("WASM fast: {error:#}"));
+                -2
+            }
+        }
+    })
+}
+
 /// `retro_run`: one frame — the pad, then the picture and the sound for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_run() {
