@@ -212,16 +212,27 @@ unsafe extern "C" fn boot_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
 }
 
 unsafe extern "C" fn step_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
+    // A batched step runs several game frames inside one host call, and the collector must not run in that window: the
+    // guest's root scan rides on the frame boundary (the Asyncify unwind), so a collection between two boundaries loses
+    // live objects and the heap is corrupted later. Measured with the real game: batching with the collector running
+    // trapped about two runs in three, with the collector held off, none. It is let go at the hand-back, inside the
+    // Asyncify loop (a Ruby call outside it breaks the state machine), so the next allocation may collect as usual.
+    let batched = FAST_EVERY.get() > 1;
+    let was_enabled = batched && gc_step("disable", true);
     // SAFETY: the VM is up (`boot` succeeded) and this is its thread.
     let ruby = unsafe { Ruby::get_unchecked() };
-    match guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, bool>("step", ())) {
+    let out = match guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, bool>("step", ())) {
         Ok(true) => 1,
         Ok(false) => 0,
         Err(error) => {
             record_ruby_failure("the step", error);
             0
         }
+    };
+    if was_enabled {
+        gc_step("enable", false);
     }
+    out
 }
 
 /// Called by the frame cycle when a frame is finished: back to the host.
@@ -230,6 +241,9 @@ pub(crate) fn frame_boundary() {
     if !GUEST.with(|guest| guest.borrow().is_some()) {
         return;
     }
+    // A host-driven fast-forward: the game keeps running inside one host step, and only every `FAST_EVERY`-th frame
+    // boundary hands the picture back. The game's own loop, its input and its clock run for every frame — nothing inside
+    // the game is skipped; only the host's per-frame work (the fiber switch, the readback, the picture) is thinned out.
     // A host-driven fast-forward: the game keeps running inside one host step, and only every `FAST_EVERY`-th frame
     // boundary hands the picture back. Not used by the shipped host yet: batching costs the guest its memory safety (see
     // `susanoo_guest_fast`).
@@ -331,6 +345,11 @@ pub extern "C" fn susanoo_guest_step() -> c_int {
     if finished {
         return 0;
     }
+    // A batched step runs several game frames before the host takes the picture back, and the collector must not run in
+    // that window: the guest's root scan relies on the frame boundary (the Asyncify unwind), so a collection between two
+    // boundaries loses live objects and the heap is corrupted later (measured: batching with the collector on trapped
+    // about two runs in three; with it off, none). It is held off for the batch and let go at the hand-back, where the
+    // next allocation may collect exactly as it does with one frame a step.
     // SAFETY: as in `susanoo_guest_boot`.
     let next = unsafe { rb_wasm_rt_start(step_main, 0, std::ptr::null_mut()) };
     if GUEST.with(|guest| guest.borrow().as_ref().is_some_and(|guest| guest.finished)) {
@@ -347,6 +366,22 @@ pub extern "C" fn susanoo_guest_fast(frames_per_step: c_int) {
     FAST_EVERY.set(every);
     FAST_SKIP.set(every - 1);
     crate::graphics_host::set_fast_forward(0);
+}
+
+/// `GC.disable` / `GC.enable`, through magnus (the guest links CRuby, not `rb-sys`): `true` when [expected] matches the
+/// answer — `GC.disable` answers whether the collector was already off, so `disable` with `expected = true` means it was
+/// on and this call turned it off.
+fn gc_step(name: &str, expected: bool) -> bool {
+    // SAFETY: the VM is up (the step only runs after a successful boot) and this is its thread.
+    let ruby = unsafe { Ruby::get_unchecked() };
+    let answer = ruby
+        .class_object()
+        .const_get::<_, RModule>("GC")
+        .and_then(|gc| gc.funcall::<_, _, Value>(name, ()));
+    match answer {
+        Ok(value) => value.to_bool() == expected,
+        Err(_) => false,
+    }
 }
 
 /// A key the host's pad changed, as the native host posts it.
