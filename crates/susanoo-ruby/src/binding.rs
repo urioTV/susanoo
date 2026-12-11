@@ -347,24 +347,46 @@ pub enum Arg {
 /// The arguments of one call, as `rb_get_args` leaves them: one entry for each
 /// format letter that was given an argument, in order.
 pub struct Args {
-    values: Vec<Arg>,
+    /// The arguments, inline: a bound method's format is a handful, and one heap allocation per call is a real cost in
+    /// the scene's per-frame loops (a tilemap sets thousands of properties a frame).
+    values: [Arg; MAX_ARGS],
+    len: usize,
 }
 
+/// The most arguments one format may name (the widest here is `ffifffii`).
+const MAX_ARGS: usize = 12;
+
 impl Args {
+    fn from_format_len(len: usize) -> Self {
+        assert!(
+            len <= MAX_ARGS,
+            "argument format names {len} arguments, more than {MAX_ARGS}"
+        );
+        Args {
+            values: [Arg::Bool(false); MAX_ARGS],
+            len: 0,
+        }
+    }
+
     /// How many arguments were scanned.
     pub fn len(&self) -> usize {
-        self.values.len()
+        self.len
     }
 
     /// Whether no argument was scanned.
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.len == 0
+    }
+
+    /// The arguments scanned, in the format's order.
+    pub fn values(&self) -> &[Arg] {
+        &self.values[..self.len]
     }
 
     /// Argument `i` as a double (an `f`). Out of range is 0: the format fixes
     /// how many arguments a method reads, so callers only ask for those.
     pub fn float(&self, i: usize) -> f64 {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Float(f)) => *f,
             _ => 0.0,
         }
@@ -372,7 +394,7 @@ impl Args {
 
     /// Argument `i` as a double, or `default` when it was not given (`|`).
     pub fn float_or(&self, i: usize, default: f64) -> f64 {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Float(f)) => *f,
             _ => default,
         }
@@ -380,7 +402,7 @@ impl Args {
 
     /// Argument `i` as a C int (an `i`), or `default` when it was not given.
     pub fn int_or(&self, i: usize, default: i32) -> i32 {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Int(n)) => *n,
             _ => default,
         }
@@ -388,7 +410,7 @@ impl Args {
 
     /// Argument `i` as a C int (an `i`).
     pub fn int(&self, i: usize) -> i32 {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Int(n)) => *n,
             _ => 0,
         }
@@ -396,7 +418,7 @@ impl Args {
 
     /// Argument `i` as a value (an `o` or `n`).
     pub fn value(&self, i: usize) -> Option<Value> {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Value(v)) => Some(*v),
             _ => None,
         }
@@ -404,7 +426,7 @@ impl Args {
 
     /// Argument `i` as a string (an `s` or `S`).
     pub fn string(&self, i: usize) -> Option<RString> {
-        match self.values.get(i) {
+        match self.values().get(i) {
             Some(Arg::Str(s)) => Some(*s),
             _ => None,
         }
@@ -416,7 +438,8 @@ impl Args {
 /// ones. The checks run in the C++ order: for each letter, the count first,
 /// then the coercion of that argument.
 pub fn scan(ruby: &Ruby, argv: &[Value], format: &str) -> Result<Args, Error> {
-    let mut values = Vec::new();
+    let format_len = format.chars().filter(|c| *c != '|').count();
+    let mut args = Args::from_format_len(format_len);
     let mut optional = false;
     let mut index = 0usize;
     for spec in format.chars() {
@@ -471,7 +494,8 @@ pub fn scan(ruby: &Ruby, argv: &[Value], format: &str) -> Result<Args, Error> {
             },
             other => panic!("invalid argument specifier {other}"),
         };
-        values.push(arg);
+        args.values[args.len] = arg;
+        args.len += 1;
         index += 1;
     }
     if !EXTRA_ARGUMENTS_ACCEPTED && argv.len() > index {
@@ -484,7 +508,7 @@ pub fn scan(ruby: &Ruby, argv: &[Value], format: &str) -> Result<Args, Error> {
             },
         ));
     }
-    Ok(Args { values })
+    Ok(args)
 }
 
 /// The number of required letters in a format (those before `|`).
@@ -803,7 +827,7 @@ pub fn equal(ruby: &Ruby, this: Value, argv: &[Value], kind: ObjectKind) -> Resu
 /// to read it (the `b` coercion itself, and its `Argument N: Expected bool`
 /// message, are [`scan`]'s). `false` when the format scanned no such argument.
 pub fn argument_bool(args: &Args, i: usize) -> bool {
-    matches!(args.values.get(i), Some(Arg::Bool(true)))
+    matches!(args.values().get(i), Some(Arg::Bool(true)))
 }
 
 /// The Ruby kind of a value, for the coercions above (`rb_type`), as the
@@ -948,5 +972,5 @@ mod tests {
 /// Appended for the scene elements, whose bool setters read a `b`.
 #[allow(clippy::items_after_test_module)]
 pub fn bool_arg_of(args: &Args, i: usize) -> bool {
-    matches!(args.values.get(i), Some(Arg::Bool(true)))
+    matches!(args.values().get(i), Some(Arg::Bool(true)))
 }
