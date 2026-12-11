@@ -21,6 +21,8 @@ export LD_LIBRARY_PATH="/run/opengl-driver/lib:${LD_LIBRARY_PATH:-}"
 export SUSANOO_GUEST_PRELOAD="$HERE/longrun-preload.rb"
 cargo build --locked -p susanoo-app --example run_guest --features wasm-compiler
 "${CARGO_TARGET_DIR:-target}/debug/examples/run_guest" \
-  "$MODULE" "$TMP/game" "$TMP/data" "$RUBY_USR" 4201 "$TMP/frame.png" 2>&1 | tee "$TMP/run.log"
+  "$MODULE" "$TMP/game" "$TMP/data" "$RUBY_USR" 5400 "$TMP/frame.png" 2>&1 | tee "$TMP/run.log"
 grep -q '^WASM_LONG_RUN ok frames=4200 ticks=4200' "$TMP/run.log"
-echo 'PASS preload hook: 4200 frames without machine-stack growth'
+# A rescue spanning a frame boundary, every frame: its stack restore used to creep (SystemStackError at ~3800 frames).
+grep -q '^WASM_LONG_RUN boundary ok' "$TMP/run.log"
+echo 'PASS preload hook: 4200 frames and 300 boundary rescues without machine-stack growth'
