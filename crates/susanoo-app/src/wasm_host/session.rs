@@ -52,6 +52,9 @@ pub struct Session {
     game: Game,
 }
 
+/// The file in the host's data root that remembers state identities ([`Artifact::identity_cached`]).
+const IDENTITY_CACHE: &str = ".susanoo-identity";
+
 impl Session {
     /// Boots the guest: one instance, its engine and, on the first step, the
     /// game's scripts.
@@ -69,7 +72,9 @@ impl Session {
         // and settings it was taken from. It is computed first: a game folder
         // with links or devices has no identity, so the game is refused before
         // any script runs.
-        let identity = artifact.identity(game, config, preload)?;
+        // Remembered in the host's data root (keyed by the files' names, sizes and times), so a big game folder is
+        // read in full once rather than at every start.
+        let identity = artifact.identity_cached(game, config, preload, &data.join(IDENTITY_CACHE))?;
         let game_path = game.canonicalize()?;
         let data_path = data.canonicalize()?;
         let save_path = saves.map(Path::canonicalize).transpose()?;

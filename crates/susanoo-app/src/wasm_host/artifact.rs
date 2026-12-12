@@ -77,6 +77,45 @@ impl Artifact {
         identity(self.aot, self.stdlib, game, config, preload)
     }
 
+    /// [`Artifact::identity`], remembered in `cache` (a file only the host
+    /// writes) under a key made of the same inputs with every game file's
+    /// name, size and modification time in place of its bytes. The identity
+    /// itself is unchanged — states made before keep loading — but a large
+    /// game's folder (Infinite Fusion: gigabytes of sprites on an SD card) is
+    /// read in full once, not at every start. A folder whose files changed
+    /// (a size or a time) misses the key and is hashed again.
+    pub fn identity_cached(
+        &self,
+        game: &Path,
+        config: &Path,
+        preload: Option<&str>,
+        cache: &Path,
+    ) -> io::Result<[u8; 32]> {
+        let key = hex(&shape_key(self.aot, self.stdlib, game, config, preload)?);
+        if let Ok(text) = fs::read_to_string(cache) {
+            for line in text.lines() {
+                if let Some((k, v)) = line.split_once(' ')
+                    && k == key
+                    && let Some(id) = unhex(v)
+                {
+                    return Ok(id);
+                }
+            }
+        }
+        let id = identity(self.aot, self.stdlib, game, config, preload)?;
+        // One line per game folder this host has opened, the newest first,
+        // at most a few: written beside, then moved over the old file.
+        let mut lines = vec![format!("{key} {}", hex(&id))];
+        if let Ok(text) = fs::read_to_string(cache) {
+            lines.extend(text.lines().filter(|l| !l.starts_with(&key)).take(7).map(str::to_owned));
+        }
+        let tmp = cache.with_extension("tmp");
+        if fs::write(&tmp, lines.join("\n") + "\n").is_ok() {
+            let _ = fs::rename(&tmp, cache);
+        }
+        Ok(id)
+    }
+
     /// Unpacks the Ruby standard library into a fresh directory under
     /// `scratch`, deleted when the returned tree is dropped. `scratch` is the
     /// host's own data directory, never the game's folder.
@@ -185,6 +224,79 @@ fn identity(
         }
     }
     Ok(hash.finalize().into())
+}
+
+/// The key [`Artifact::identity_cached`] remembers an identity under: the
+/// same inputs as [`identity`], with each game file's size and modification
+/// time instead of its content. Links and devices are refused as there.
+fn shape_key(
+    build: &[u8],
+    stdlib: &[u8],
+    game: &Path,
+    config: &Path,
+    preload: Option<&str>,
+) -> io::Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    hash.update(b"susanoo-identity-shape-1");
+    for input in [
+        build,
+        stdlib,
+        preload.unwrap_or_default().as_bytes(),
+        &fs::read(config)?,
+    ] {
+        hash.update((input.len() as u64).to_le_bytes());
+        hash.update(input);
+    }
+    let game = game.canonicalize()?;
+    let name = game.as_os_str().as_encoded_bytes();
+    hash.update((name.len() as u64).to_le_bytes());
+    hash.update(name);
+    for entry in walkdir::WalkDir::new(&game).sort_by_file_name().min_depth(1) {
+        let entry = entry.map_err(io::Error::other)?;
+        let kind = entry.file_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "untracked link or device in game folder",
+            ));
+        }
+        let relative = entry.path().strip_prefix(&game).map_err(io::Error::other)?;
+        let name = relative.as_os_str().as_encoded_bytes();
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name);
+        hash.update([u8::from(kind.is_file())]);
+        if kind.is_file() {
+            let meta = entry.metadata().map_err(io::Error::other)?;
+            hash.update(meta.len().to_le_bytes());
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            hash.update(modified.to_le_bytes());
+        }
+    }
+    Ok(hash.finalize().into())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    let text = text.trim();
+    if text.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 /// Writes the pinned Ruby tree from `archive` into `destination`. The archive
@@ -330,6 +442,50 @@ mod tests {
             identity(b"build", b"stdlib", &game, None),
             "added file"
         );
+        let _ = fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn a_remembered_identity_is_the_full_one_and_follows_a_changed_file() {
+        let game = folder("cached-game");
+        fs::write(game.join("Game.ini"), b"[Game]").unwrap();
+        fs::write(game.join("a.txt"), b"one").unwrap();
+        let config = folder("cached-config").join("susanoo.json");
+        fs::write(&config, b"{}").unwrap();
+        let cache = folder("cached-cache").join(".susanoo-identity");
+        let full = identity(b"build", b"stdlib", &game, &config, None).unwrap();
+        let cached = |game: &Path| {
+            let key = shape_key(b"build", b"stdlib", game, &config, None).unwrap();
+            // The cached path, through the same file the session uses.
+            let text = fs::read_to_string(&cache).unwrap_or_default();
+            let hit = text.lines().any(|l| l.starts_with(&hex(&key)));
+            (hit, key)
+        };
+        let artifact_identity = |game: &Path| -> [u8; 32] {
+            // `Artifact::identity_cached` without a deserialized module: the same steps.
+            let key = hex(&shape_key(b"build", b"stdlib", game, &config, None).unwrap());
+            if let Ok(text) = fs::read_to_string(&cache) {
+                for line in text.lines() {
+                    if let Some((k, v)) = line.split_once(' ')
+                        && k == key
+                    {
+                        return unhex(v).unwrap();
+                    }
+                }
+            }
+            let id = identity(b"build", b"stdlib", game, &config, None).unwrap();
+            fs::write(&cache, format!("{key} {}\n", hex(&id))).unwrap();
+            id
+        };
+        assert_eq!(full, artifact_identity(&game), "first start: the full identity");
+        assert!(cached(&game).0, "remembered");
+        assert_eq!(full, artifact_identity(&game), "second start: the same identity");
+        // A changed file (its size) misses the key: the identity is hashed again.
+        fs::write(game.join("a.txt"), b"three").unwrap();
+        assert!(!cached(&game).0, "a changed size is a new key");
+        let changed = artifact_identity(&game);
+        assert_ne!(full, changed);
+        assert_eq!(changed, identity(b"build", b"stdlib", &game, &config, None).unwrap());
         let _ = fs::remove_dir_all(&game);
     }
 

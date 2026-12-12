@@ -52,11 +52,14 @@ pub struct Guest {
 
 impl Guest {
     pub fn boot(game: &Path, save: &Path, data: &Path, preload: Option<&str>) -> Result<Self> {
+        let started = std::time::Instant::now();
         let artifact = Artifact::load(AOT, STDLIB)?;
+        let loaded = started.elapsed();
         // A private extraction, deleted with the game: a frontend's directories
         // outlive builds, and a stale cache would be an untrusted copy of the
         // pins. `Artifact::cached_stdlib` is the application's variant.
         let stdlib = artifact.unpack_stdlib(data)?;
+        let unpacked = started.elapsed();
         let config = save.join(CONFIG_NAME);
         let session = Session::boot(
             &artifact,
@@ -70,6 +73,15 @@ impl Guest {
                 arguments: vec![CONFIG_FLAG.to_string()],
             },
         )?;
+        crate::log(
+            crate::log_level::WARN,
+            &format!(
+                "boot: module {} ms, stdlib {} ms, guest {} ms",
+                loaded.as_millis(),
+                (unpacked - loaded).as_millis(),
+                (started.elapsed() - unpacked).as_millis()
+            ),
+        );
         Ok(Self {
             session,
             rgba: Vec::new(),

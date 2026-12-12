@@ -768,6 +768,39 @@ pub extern "C" fn susanoo_libretro_fast(present_every: i32) -> i32 {
     })
 }
 
+/// More sound than the frames gave: `frames` stereo frames mixed now and sent through the frontend's batch callback, as
+/// `retro_run` sends a frame's own. A frontend whose steps fell behind the clock (a heavy fast-forward step, a wide
+/// picture) tops the sound up to the time that passed, so the music plays on instead of stuttering; the game's mixer
+/// streams by samples, so this only moves the sound on. At most a quarter second at once. Returns the frames sent, or
+/// -1 without a game.
+#[unsafe(no_mangle)]
+pub extern "C" fn susanoo_libretro_audio_more(frames: u32) -> i32 {
+    guarded(-1, "susanoo_audio_more", || {
+        let mut slot = core();
+        let Some(core) = slot.as_mut() else {
+            return -1;
+        };
+        let Some(batch) = audio_batch() else {
+            return 0;
+        };
+        let frames = (frames as usize).min((core.sample_rate / 4.0) as usize);
+        if frames == 0 {
+            return 0;
+        }
+        core.mix.resize(frames * 2, 0.0);
+        core.mix_audio();
+        core.pcm.clear();
+        core.pcm.extend(
+            core.mix
+                .iter()
+                .map(|sample| (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16),
+        );
+        // SAFETY: the frontend's own callback; `pcm` is `frames` interleaved stereo frames and lives for the call.
+        unsafe { batch(core.pcm.as_ptr(), frames) };
+        frames as i32
+    })
+}
+
 /// `retro_run`: one frame — the pad, then the picture and the sound for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_run() {
