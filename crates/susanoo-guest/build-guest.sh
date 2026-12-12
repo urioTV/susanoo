@@ -188,6 +188,13 @@ cp "$RUBY_SRC/probes.dmyh" "$RUBY_SRC/probes.h"
   -DRUBY_EXPORT -I"$RUBY_SRC" -I"$RBCONFIG_rubyarchhdrdir" -I"$RUBY_SRC/include" \
   -c "$RUBY_SRC/vm.c" -o "$OUT/ruby-vm.o"
 
+# scan_state.c: the collector's stack scan (`wasm/machine.c`), made aware of Asyncify's state so that a spill never
+# overlaps an unwind or rewind that is already in flight (see the file's own comment). It replaces the archive member,
+# so it is built with that member's 24 KiB buffer and linked before `libruby-static.a`.
+say "building the collector's stack scan (wasm/machine.c)"
+"$WASI_SDK/bin/clang" -O2 -w -I"$GUEST_ROOT/ruby-3.4.1" -DWASM_SCAN_STACK_BUFFER_SIZE=24576 \
+  -c "$HERE/scan_state.c" -o "$OUT/ruby-machine.o"
+
 say "building Ruby's Digest and JSON extensions"
 EXT="$GUEST_ROOT/ruby-3.4.1/ext"
 EXT_OBJECTS=()
@@ -210,7 +217,7 @@ say "linking $RAW"
 # wasi-sdk's clang runs any wasm-opt on PATH at -O2 by itself; optimising
 # before Asyncify breaks the rewinds, so the link sees only the SDK.
 PATH="$WASI_SDK/bin" "$WASI_SDK/bin/clang" "${LINK_FLAGS[@]}" -o "$RAW" \
-  "$HERE/threads.c" "$HERE/extensions.c" "$HERE/descriptors.c" "$HERE/setjmp_fix.c" "$ARCHIVE" "$OUT/ruby-zlib.o" \
+  "$HERE/threads.c" "$HERE/extensions.c" "$HERE/descriptors.c" "$HERE/setjmp_fix.c" "$OUT/ruby-machine.o" "$ARCHIVE" "$OUT/ruby-zlib.o" \
   "$OUT/ruby-vm.o" \
   "$RUBY_PREFIX/lib/libruby-static.a" "${ZLIB_OBJECTS[@]}" "${EXT_OBJECTS[@]}" \
   -lwasi-emulated-mman -lwasi-emulated-signal -lwasi-emulated-getpid \

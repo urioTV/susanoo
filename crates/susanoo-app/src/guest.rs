@@ -31,6 +31,10 @@ use crate::window::{self, MkxpzEvent};
 
 unsafe extern "C" {
     fn susanoo_guest_no_open_files() -> c_int;
+    /// `crates/susanoo-guest/scan_state.c`: the collector may be held off from here on.
+    fn susanoo_gc_window_arm() -> c_int;
+    /// Lets the collector go again once the spill window that held it off is over.
+    fn susanoo_gc_window_close() -> c_int;
     fn rb_wasm_get_stack_pointer() -> *mut std::ffi::c_void;
 
     /// `wasm/runtime.c`: runs `main` inside the Asyncify unwind/rewind loop.
@@ -62,6 +66,8 @@ thread_local! {
     static FAST_SKIP: Cell<u32> = const { Cell::new(0) };
     /// The fast-forward's frames per hand-back, so the skipped ones can be counted again.
     static FAST_EVERY: Cell<u32> = const { Cell::new(0) };
+    /// The collector guard needs the VM, which exists from the first step on.
+    static ARMED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The Ruby half of the stepping: the game's fiber and the transfers.
@@ -338,6 +344,12 @@ pub extern "C" fn susanoo_guest_boot() -> c_int {
 /// One frame of the game. 1 while it goes on, 0 once it ended.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_guest_step() -> c_int {
+    if !ARMED.with(|armed| armed.replace(true)) {
+        // SAFETY: the VM is up before the first step (`boot` succeeded).
+        unsafe { susanoo_gc_window_arm() };
+    }
+    // SAFETY: outside every collection, and the state machine is quiescent between steps.
+    unsafe { susanoo_gc_window_close() };
     if !pump_events() {
         crate::event_loop::request_termination_now();
     }

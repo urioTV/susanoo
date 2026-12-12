@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use wasmtime::{
-    Config, Engine, Instance, Linker, Memory, Module, Result, Store, StoreLimits,
+    Caller, Config, Engine, Instance, Linker, Memory, Module, Result, Store, StoreLimits,
     StoreLimitsBuilder, TypedFunc,
 };
 use wasmtime_wasi::preview1::{self, WasiP1Ctx};
@@ -199,6 +199,18 @@ impl Game {
         let mut linker = Linker::new(engine);
         preview1::add_to_linker_sync(&mut linker, |host: &mut Host| &mut host.wasi)?;
         gpu::link(&mut linker)?;
+        // `crates/susanoo-guest/scan_state.c` asks whether Binaryen Asyncify is mid-unwind or mid-rewind, so that the
+        // collector never starts a stack spill on top of one. The state is the module's own `asyncify_get_state` export.
+        linker.func_wrap("env", "asyncify_state", |mut caller: Caller<'_, Host>| {
+            let state = caller
+                .get_export("asyncify_get_state")
+                .and_then(|export| export.into_func())
+                .ok_or_else(|| {
+                    wasmtime::Error::msg("the guest does not export asyncify_get_state")
+                })?
+                .typed::<(), i32>(&caller)?;
+            state.call(&mut caller, ())
+        })?;
         companion::link(&mut linker)?;
         let instance = linker.instantiate(&mut store, module)?;
         instance
