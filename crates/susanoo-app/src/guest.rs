@@ -31,10 +31,6 @@ use crate::window::{self, MkxpzEvent};
 
 unsafe extern "C" {
     fn susanoo_guest_no_open_files() -> c_int;
-    /// `crates/susanoo-guest/scan_state.c`: the collector may be held off from here on.
-    fn susanoo_gc_window_arm() -> c_int;
-    /// Lets the collector go again once the spill window that held it off is over.
-    fn susanoo_gc_window_close() -> c_int;
     fn rb_wasm_get_stack_pointer() -> *mut std::ffi::c_void;
 
     /// `wasm/runtime.c`: runs `main` inside the Asyncify unwind/rewind loop.
@@ -66,8 +62,6 @@ thread_local! {
     static FAST_SKIP: Cell<u32> = const { Cell::new(0) };
     /// The fast-forward's frames per hand-back, so the skipped ones can be counted again.
     static FAST_EVERY: Cell<u32> = const { Cell::new(0) };
-    /// The collector guard needs the VM, which exists from the first step on.
-    static ARMED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The Ruby half of the stepping: the game's fiber and the transfers.
@@ -218,13 +212,12 @@ unsafe extern "C" fn boot_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
 }
 
 unsafe extern "C" fn step_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
-    // A batched step runs several game frames inside one host call, and the collector must not run in that window: the
-    // guest's root scan rides on the frame boundary (the Asyncify unwind), so a collection between two boundaries loses
-    // live objects and the heap is corrupted later. Measured with the real game: batching with the collector running
-    // trapped about two runs in three, with the collector held off, none. It is let go at the hand-back, inside the
-    // Asyncify loop (a Ruby call outside it breaks the state machine), so the next allocation may collect as usual.
-    let batched = FAST_EVERY.get() > 1;
-    let was_enabled = batched && gc_step("disable", true);
+    // A batched step runs several game frames inside one host call. The collector used to be held off for the whole
+    // batch, because a collection whose root scan unwound the stack between two boundaries used to corrupt the heap;
+    // that is guarded where it happens now (`crates/susanoo-guest/scan_state.c`), and the collector must run: with
+    // batching on it had nothing left to collect at (every allocation happens inside the batch) and the guest grew to
+    // the host's 2 GiB and exited - measured with the real game, a 5-frame batch reached 574 MiB while booting (one
+    // collection) against 325 MiB with one frame a step, and 1.2 GiB and rising by frame 1500.
     // SAFETY: the VM is up (`boot` succeeded) and this is its thread.
     let ruby = unsafe { Ruby::get_unchecked() };
     let out = match guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, bool>("step", ())) {
@@ -235,9 +228,6 @@ unsafe extern "C" fn step_main(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
             0
         }
     };
-    if was_enabled {
-        gc_step("enable", false);
-    }
     out
 }
 
@@ -344,12 +334,6 @@ pub extern "C" fn susanoo_guest_boot() -> c_int {
 /// One frame of the game. 1 while it goes on, 0 once it ended.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_guest_step() -> c_int {
-    if !ARMED.with(|armed| armed.replace(true)) {
-        // SAFETY: the VM is up before the first step (`boot` succeeded).
-        unsafe { susanoo_gc_window_arm() };
-    }
-    // SAFETY: outside every collection, and the state machine is quiescent between steps.
-    unsafe { susanoo_gc_window_close() };
     if !pump_events() {
         crate::event_loop::request_termination_now();
     }
@@ -378,22 +362,6 @@ pub extern "C" fn susanoo_guest_fast(frames_per_step: c_int) {
     FAST_EVERY.set(every);
     FAST_SKIP.set(every - 1);
     crate::graphics_host::set_fast_forward(0);
-}
-
-/// `GC.disable` / `GC.enable`, through magnus (the guest links CRuby, not `rb-sys`): `true` when [expected] matches the
-/// answer — `GC.disable` answers whether the collector was already off, so `disable` with `expected = true` means it was
-/// on and this call turned it off.
-fn gc_step(name: &str, expected: bool) -> bool {
-    // SAFETY: the VM is up (the step only runs after a successful boot) and this is its thread.
-    let ruby = unsafe { Ruby::get_unchecked() };
-    let answer = ruby
-        .class_object()
-        .const_get::<_, RModule>("GC")
-        .and_then(|gc| gc.funcall::<_, _, Value>(name, ()));
-    match answer {
-        Ok(value) => value.to_bool() == expected,
-        Err(_) => false,
-    }
 }
 
 /// A key the host's pad changed, as the native host posts it.

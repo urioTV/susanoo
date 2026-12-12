@@ -88,9 +88,17 @@ static void grow(void)
     free(old);
 }
 
+/* A miss is not expected (the record is put before the tag is initialised), but a tag whose address was reused - the
+ * same stack slot in another fiber - could have had its record overwritten, and dereferencing nothing here would trap
+ * inside the VM instead of running the code. The original is run without the stack restore. */
 static void wrapped_try(void *context)
 {
     struct record *record = find(context);
+    if (!record) {
+        struct rb_wasm_try_catch *self = context;
+        self->try_f(self->context);
+        return;
+    }
     if (!record->stack_pointer) record->stack_pointer = rb_wasm_get_stack_pointer();
     record->try_f(record->context);
 }
@@ -98,6 +106,11 @@ static void wrapped_try(void *context)
 static void wrapped_catch(void *context)
 {
     struct record *record = find(context);
+    if (!record) {
+        struct rb_wasm_try_catch *self = context;
+        self->catch_f(self->context);
+        return;
+    }
     if (record->stack_pointer) rb_wasm_set_stack_pointer(record->stack_pointer);
     record->catch_f(record->context);
 }

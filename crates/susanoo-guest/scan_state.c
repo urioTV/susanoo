@@ -17,9 +17,9 @@
  *  1. a spill is never started while the state machine is busy (`susanoo_asyncify_state`, answered by the host from
  *     the module's own `asyncify_get_state` export) - the frames being replayed still have their values in the shadow
  *     stack, which the collector scans separately;
- *  2. once a spill is in flight the collector is held off until the end of the step, so no second collection can start
- *     inside its rewind. It is held off with the "no rest" call (this runs inside the collector, where `rb_gc_disable`
- *     is a bug) and let go at the next hand-back (`susanoo_gc_window_close`), outside every collection.
+ *  2. a collection that starts *inside* our own spill's rewind (the replayed frames allocate) must not stop that rewind:
+ *     it marks what is already spilled and leaves the state machine alone. Only the resumption of this very frame -
+ *     Asyncify re-enters it on the same stack, so a local's address says which one it is - ends the spill.
  *
  * The buffer is 24 KiB to match the pinned ruby.wasm archive's own `machine.o`, which this object replaces: the object
  * is linked before `libruby-static.a` and defines every symbol that member does.
@@ -39,10 +39,6 @@
 __attribute__((import_module("env"), import_name("asyncify_state")))
 int susanoo_asyncify_state(void);
 
-/* The parts of the collector's own API this needs (`gc.c`). */
-unsigned int rb_gc_disable_no_rest(void);
-unsigned int rb_gc_enable(void);
-
 struct asyncify_buf {
     void *top;
     void *end;
@@ -58,49 +54,34 @@ init_asyncify_buf(struct asyncify_buf* buf)
 
 static void *_rb_wasm_active_scan_buf = NULL;
 
-/* The VM is up: only then are the collector calls below valid. */
-static int armed = 0;
-
-/* The collector was on when the current spill window opened, and is to be let go at the next hand-back. */
-static int collector_held = 0;
-
-int
-susanoo_gc_window_arm(void)
-{
-    armed = 1;
-    return 0;
-}
-
-int
-susanoo_gc_window_close(void)
-{
-    if (collector_held) {
-        collector_held = 0;
-        rb_gc_enable();
-    }
-    return 0;
-}
+/* The stack frame that started the spill in flight: Asyncify re-enters that frame on the same stack, so a local's
+ * address tells the resumption from a collection nested in the rewind. */
+static void *spill_frame = NULL;
 
 void
 rb_wasm_scan_locals(rb_wasm_scan_func scan)
 {
     static struct asyncify_buf buf;
     static int spilling = 0;
+    char marker;
     if (!spilling) {
         /* Another unwind or rewind is in flight: starting a spill now would overlap it. */
         if (susanoo_asyncify_state() != 0) return;
         spilling = 1;
+        spill_frame = &marker;
         init_asyncify_buf(&buf);
         _rb_wasm_active_scan_buf = &buf;
-        /* No collection may start inside this window: its rewind replays frames that can allocate, and a spill started
-         * from one of them overlaps this one. `rb_gc_disable` would run the pending collection's rest and is a bug
-         * inside a collection, so the "no rest" call is used. */
-        if (armed && rb_gc_disable_no_rest() == 0) collector_held = 1;
         asyncify_start_unwind(&buf);
-    } else {
+    } else if (&marker == spill_frame) {
+        /* This frame again: the rewind reached the spill and it is complete. */
         asyncify_stop_rewind();
         spilling = 0;
+        spill_frame = NULL;
         _rb_wasm_active_scan_buf = NULL;
+        scan(buf.top, buf.end);
+    } else {
+        /* A collection nested in that rewind: mark what has been spilled so far and leave the rewind alone (stopping
+         * it here is what corrupted the guest - the frames above would be replayed from the wrong place). */
         scan(buf.top, buf.end);
     }
 }
