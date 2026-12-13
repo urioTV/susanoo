@@ -9,6 +9,20 @@ anything.
 
 ### Changed
 
+- The libretro core (`libsusanoo_libretro.so`) runs games in the **native
+  engine** — CRuby 3.1 and the Rust renderer in its own process — by default
+  again: `RUNTIME=native`, the native thread, the frame gate, the data
+  directory, the trusted preload and the companion channel as before. The WASI
+  guest is now the optional, unsupported `RUNTIME=wasm` build, and it is the
+  only one with `retro_serialize`/`retro_unserialize`; the native runtime
+  reports `retro_serialize_size` 0. Fast-forward
+  (`susanoo_libretro_fast`), the audio top-up
+  (`susanoo_libretro_audio_more`), `retro_reset` and the picture's geometry work
+  in both. `crates/susanoo-libretro/Cargo.toml` gains `native-runtime` (default)
+  and keeps `wasm-runtime` optional.
+- The engine settings writer is `susanoo::engine_config::EngineConfig`,
+  reachable without the `wasm-host` feature, so both runtimes write the same
+  file.
 - The Android engine now embeds Ruby in `libsusanoo.so`. Host apps ship one
   engine library per ABI instead of packaging a separate `libruby.so`.
 - The default GeneralUser GS SoundFont is embedded in the Android engine, so

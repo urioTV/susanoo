@@ -67,13 +67,17 @@ desktop application were removed by the engine-only cutover.
 
 `susanoo-libretro` is not part of the Android application: it is the same engine
 built as a libretro core (`libsusanoo_libretro.so`, `docs/libretro.md`) for
-PokeDaisy's PC game screen, with no JNI and software pictures.
+PokeDaisy's PC game screen, with no JNI and software pictures. Its default
+runtime is this engine: the core starts `startup_host::run` on its own thread,
+sets the data root and the trusted preload first, and takes one presented
+picture per `retro_run` through the frame sink (`native_runtime.rs`). The WASI
+guest is the core's optional, unsupported runtime (`RUNTIME=wasm`).
 
 The [WASI guest](../crates/susanoo-guest/README.md) compiles these same
 engine modules and RGSS classes into a CRuby reactor, and it is the Android
 application's runtime: Wasmtime runs the reactor and forwards the graphics
-operations to the native renderer. The libretro core runs games through it, and
-every packaged APK embeds it (`wasm-host`, `WASM=1`, the default). A release
+operations to the native renderer. Every packaged APK embeds it (`wasm-host`, `WASM=1`, the
+default). A release
 build starts a game in the guest and nowhere else: `debug.susanoo.backend=native`
 is refused there (`engine_jni/backend.rs`). The native engine is kept as the
 reference for comparisons and is reachable only in a development build

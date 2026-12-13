@@ -46,6 +46,18 @@ jobs:
       - name: Clippy
         run: nix develop .#ci -c cargo clippy --workspace --all-targets -- -D warnings
 
+      # The libretro core's default runtime is the native engine, so the
+      # workspace build no longer turns on `susanoo-app`'s WASI layer by
+      # accident: compile the guest host and each core runtime explicitly.
+      - name: Clippy (the WASI host)
+        run: nix develop .#ci -c cargo clippy -p susanoo-app --features wasm-compiler --all-targets -- -D warnings
+
+      - name: Clippy (the core's WASM runtime)
+        run: nix develop .#ci -c cargo clippy -p susanoo-libretro --no-default-features --features pokedaisy-companion,wasm-runtime --all-targets -- -D warnings
+
+      - name: Clippy (the core's native runtime)
+        run: nix develop .#ci -c cargo clippy -p susanoo-libretro --no-default-features --features pokedaisy-companion,native-runtime --all-targets -- -D warnings
+
       - name: Tests
         run: nix develop .#ci -c cargo nextest run --workspace
 

@@ -137,10 +137,12 @@ below (`requests`).
 ### No game-side C export
 
 There is no C export for the game side. The game runs in the same Magnus VM as
-the engine (`ruby_host.rs`): the libretro shim in the sibling worktree
-(`susanoo-libretro`) hands its preload to `enable_pokedaisy_preload` and gets the
-Magnus module, as the launcher does. A C game-side entry would have no consumer, so
-it is not part of the ABI.
+the engine (`ruby_host.rs`): the libretro core (`susanoo-libretro`) hands its
+preload to `enable_pokedaisy_preload` and gets the Magnus module, as the launcher
+does. In the core's optional WASM runtime the same preload travels as
+`wasm_host::Options.preload` and the guest's own companion installs it; the
+channel's C ABI (`susanoo_companion_*`) is exported from the one library either
+way. A C game-side entry would have no consumer, so it is not part of the ABI.
 
 ## Requests: asking the game to do something
 
@@ -170,6 +172,11 @@ for the core: nothing in Susanoo branches on them.
 | `8` | `SUSANOO_COMPANION_REQUEST_ROD` | the fishing rod used | 0 (unused) | the game's own rod routine |
 | `9` | `SUSANOO_COMPANION_REQUEST_WILD` | wild encounters turned on or off | 1 on, 0 off | the game's own encounter switch |
 | `10`..`1023` | — | whatever the host and its preload agree on | the host's | the host's |
+
+A screen expansion is the same shape and needs no core export: the host asks
+through a code its preload honours (PokeDaisy's `EXPAND` is `11`), the game
+resizes itself (`Graphics.resize_screen`), and the core announces the new
+picture size with `RETRO_ENVIRONMENT_SET_GEOMETRY` before the next picture.
 
 The right column and the well-known codes above `3` are the **host's** knowledge,
 not Susanoo's. The core checks that a code is in range and transports it with its id

@@ -20,9 +20,11 @@ Checkout: `~/Projects/android/pokedaisy` (read only, nothing changed there).
 - **Play** (`LibraryActivity.playPc`): `SusanooBackend.refusal(context) == null` → `SusanooGameActivity` (its own process
   `:susanoo`); refused → the mkxp-z path. Refusal rules: flag off, Android below 9, ABI not arm64-v8a / x86_64, no core
   in `nativeLibraryDir`.
-- **Core**: `libsusanoo_libretro.so` is built in the Susanoo libretro worktree
-  (`/tmp/ratpi-worktrees/susanoo-abd39590-susanoo-libretro/android/out/libretro/{arm64-v8a,x86_64}/`, the latter for an
-  x86_64 emulator). A build with it needs a folder `<dir>/<abi>/libsusanoo_libretro.so` plus `<dir>/LICENSE`, passed as
+- **Core**: `libsusanoo_libretro.so` is built in the Susanoo worktree with
+  `crates/susanoo-libretro/build-android.sh` (native runtime by default, so the
+  library carries CRuby 3.1 itself) into `android/out/libretro/{arm64-v8a,x86_64}/`,
+  the latter for an x86_64 emulator. `RUNTIME=wasm` builds the optional guest
+  core instead; the emulator check below expects the native one. A build with it needs a folder `<dir>/<abi>/libsusanoo_libretro.so` plus `<dir>/LICENSE`, passed as
   `-Ppokedaisy.susanooCore=<dir>` (the `dev` variant's build command: check `Makefile` / `docs/DEVELOPMENT.md`). Whether
   that build is wanted on the emulator is the lead's call.
 - **Preload**: `SusanooGameActivity` stages the app's companion preload (`SusanooPreload.stage`) and hands it to the core
