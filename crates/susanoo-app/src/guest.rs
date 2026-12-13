@@ -255,7 +255,16 @@ pub(crate) fn frame_boundary() {
     // SAFETY: the frame cycle runs on the VM's thread, inside the game's fiber.
     let ruby = unsafe { Ruby::get_unchecked() };
     FRAME_BOUNDARY.set(true);
+    // The hand-back is the only window where the collector must not run: the guest unwinds the game's stack into Asyncify
+    // and rewinds it when the next step resumes, and a collection in that window cannot be done safely (its own stack
+    // spill would either overlap the rewind or be skipped, losing the live objects held in wasm locals - measured: a
+    // collection there corrupts the heap, which is why a battle could not let the collector run and its heap grew).
+    // Outside the window - between the rewind's end and the next hand-back - the machine is quiescent and collections
+    // are as safe as they are on the map.
+    gc_switch(false);
     let result = guest_module(&ruby).and_then(|guest| guest.funcall::<_, _, Value>("frame", ()));
+    // The step resumed: the rewind has finished and the game runs normally again (or the game is over).
+    gc_switch(true);
     FRAME_BOUNDARY.set(false);
     if let Err(error) = result {
         record_ruby_failure("the frame boundary", error);
@@ -352,6 +361,16 @@ pub extern "C" fn susanoo_guest_step() -> c_int {
         return 0;
     }
     next
+}
+
+/// Turns the collector on or off, through magnus (the guest links CRuby, not `rb-sys`).
+fn gc_switch(on: bool) {
+    // SAFETY: the VM is up (the frame boundary only runs after a successful boot) and this is its thread.
+    let ruby = unsafe { Ruby::get_unchecked() };
+    let _ = ruby
+        .class_object()
+        .const_get::<_, RModule>("GC")
+        .and_then(|gc| gc.funcall::<_, _, Value>(if on { "enable" } else { "disable" }, ()));
 }
 
 /// A host-driven fast-forward: run [frames_per_step] game frames inside one host step and hand back the last one. The
