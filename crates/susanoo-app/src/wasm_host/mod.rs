@@ -58,7 +58,7 @@ use crate::events::{Event, codec};
 /// games keep their bitmaps and caches in it, and a large Essentials game
 /// (Infinite Fusion) passes 512 MiB before its first map. A wasm32 module
 /// cannot address more than 4 GiB; this is what the states are bounded by.
-const MEMORY_LIMIT: usize = 2 * 1024 * 1024 * 1024;
+const MEMORY_LIMIT: usize = 3 * 1024 * 1024 * 1024;
 const AUDIO_FRAMES: usize = 8192;
 
 struct Host {
