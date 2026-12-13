@@ -48,6 +48,9 @@ use susanoo_libretro::{
 
 /// The game: a filled screen, one frame per `Graphics.update`, and the number of
 /// frames it ran in the save directory. It never stops by itself.
+///
+/// The counter is written beside and renamed over, so a reader never sees the
+/// half-written "wb" file (the test reads it between frames).
 const SCRIPT: &str = r#"
 dir = System.data_directory
 bitmap = Bitmap.new(64, 48)
@@ -58,7 +61,9 @@ n = 0
 loop do
   Graphics.update
   n += 1
-  File.open(File.join(dir, "frames.txt"), "wb") { |f| f.write(n.to_s) }
+  tmp = File.join(dir, "frames.tmp")
+  File.open(tmp, "wb") { |f| f.write(n.to_s) }
+  File.rename(tmp, File.join(dir, "frames.txt"))
 end
 "#;
 
@@ -128,6 +133,19 @@ fn frames(game: &Game) -> u64 {
         .unwrap_or(0)
 }
 
+/// Stops the game when the test ends, **including when it fails**: CRuby runs
+/// once per process, so a core left loaded keeps the engine's thread alive and
+/// the test process would not exit. Declared after the fixture, so it is dropped
+/// before the game's folder is removed.
+struct Unloaded;
+
+impl Drop for Unloaded {
+    fn drop(&mut self) {
+        retro_unload_game();
+        retro_deinit();
+    }
+}
+
 /// Installs the frontend's callbacks, names the directories and loads the game.
 fn boot(game: &Game) {
     SAVE_DIR
@@ -170,6 +188,7 @@ fn run(runs: u32) {
 fn fast_forward_steps_the_game_without_drawing_every_frame() {
     let game = Game::build("native-fast", SCRIPT);
     boot(&game);
+    let _unloaded = Unloaded;
 
     // The baseline: one step per run and one picture per run.
     let before = frames(&game);
@@ -226,6 +245,7 @@ fn fast_forward_steps_the_game_without_drawing_every_frame() {
 fn the_audio_top_up_sends_the_frames_asked_for() {
     let game = Game::build("native-audio", SCRIPT);
     boot(&game);
+    let _unloaded = Unloaded;
     run(1);
 
     let before = AUDIO_FRAMES.load(Ordering::SeqCst);
@@ -254,6 +274,7 @@ fn the_audio_top_up_sends_the_frames_asked_for() {
 fn a_reset_restarts_the_script_without_a_second_load() {
     let game = Game::build("native-reset", SCRIPT);
     boot(&game);
+    let _unloaded = Unloaded;
     run(10);
     let before = frames(&game);
     assert!(before >= 8, "the game ran its frames: {before}");
@@ -290,6 +311,7 @@ fn a_reset_restarts_the_script_without_a_second_load() {
 fn unload_joins_the_engine_and_is_repeatable() {
     let game = Game::build("native-unload", SCRIPT);
     boot(&game);
+    let _unloaded = Unloaded;
     run(3);
 
     retro_unload_game();
