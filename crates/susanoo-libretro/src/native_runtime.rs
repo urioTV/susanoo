@@ -48,6 +48,11 @@ pub(crate) const STATES: bool = false;
 /// Another game cannot run after this one: the VM is single use.
 pub(crate) const REUSABLE: bool = false;
 
+/// The save directory stays the frontend's own: the engine writes the game's
+/// saves there (`susanooDataPath`) and nothing else is mounted, so a save
+/// directory that is a *parent* of the game cannot make the game writable.
+pub(crate) const SAVE_IS_A_MOUNT: bool = false;
+
 /// How long `retro_load_game` waits for the engine's `Graphics` before it
 /// answers: long enough for the fonts, the file list and the SoundFont of a
 /// real game, short enough for a frontend that shows a start-up screen.
@@ -314,7 +319,18 @@ impl Game {
                 );
                 thread_gate.finish(failure);
             })
-            .map_err(|err| format!("the engine's thread: {err}"))?;
+            .map_err(|err| format!("the engine's thread: {err}"));
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(reason) => {
+                // Nothing was started, so nothing may stay installed: the sink
+                // would make the next start-up open an offscreen device
+                // (`render::max_texture` reads `frame_sink::installed`), and
+                // the gate would keep a publisher waiting.
+                abandon(&gate);
+                return Err(reason);
+            }
+        };
         // The VM is started for this process's lifetime now, even if the game
         // never reaches a frame: a second `retro_load_game` cannot try again.
         crate::claim_vm();
@@ -329,8 +345,7 @@ impl Game {
                     .failure()
                     .unwrap_or_else(|| "the game did not start".to_string());
                 let _ = thread.join();
-                susanoo::frame_sink::set(None);
-                crate::data_dir::clear();
+                abandon(&gate);
                 return Err(failure);
             }
             if matches!(
@@ -452,6 +467,19 @@ impl Game {
     }
 }
 
+/// Lets go of everything a failed boot installed: the frame sink, the gate (a
+/// publisher parked in the sink must not wait for a frontend that will never
+/// call `retro_run`) and the engine's data root. The engine's thread is gone, or
+/// never started, in both callers.
+fn abandon(gate: &Gate) {
+    gate.stop();
+    // A sink call may be in flight (the leak's own case is a thread that never
+    // started, so normally not): `frame_sink::set` waits for its slot's lock,
+    // and the stopped gate makes a waiting publisher return.
+    susanoo::frame_sink::set(None);
+    crate::data_dir::release_engine();
+}
+
 /// The engine's process-wide setup and the globals a libretro host sets, before
 /// the start-up reads any of them.
 fn prepare_engine(data: &Path) {
@@ -533,6 +561,23 @@ mod tests {
             vec![0x000A_141E, 0x00C8_6432],
             "0x00RRGGBB from RGBA rows"
         );
+    }
+
+    /// A boot that failed leaves nothing installed: no sink for the next
+    /// start-up to read `frame_sink::installed` from (it would open an offscreen
+    /// device for a frontend that is not there) and no waiting gate.
+    #[test]
+    fn abandoning_a_failed_boot_takes_the_sink_and_ends_the_gate() {
+        let gate = Gate::new();
+        susanoo::frame_sink::set(Some(Box::new(|_, _, _| {})));
+        assert!(susanoo::frame_sink::installed());
+        abandon(&gate);
+        assert!(
+            !susanoo::frame_sink::installed(),
+            "the sink a failed boot installed is removed"
+        );
+        let mut front = Vec::new();
+        assert_eq!(gate.take(&mut front), None, "the gate answers no frame");
     }
 
     /// A gate that ends without a frame answers `None` (the game quit before

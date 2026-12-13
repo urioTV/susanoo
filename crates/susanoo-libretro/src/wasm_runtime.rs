@@ -43,6 +43,10 @@ pub(crate) const STATES: bool = true;
 /// A guest can boot again after one is unloaded: this runtime owns its VM.
 pub(crate) const REUSABLE: bool = true;
 
+/// The save directory is the guest's writable `/save` mount, so it must not
+/// contain the game: the guest could then write the game's own folder.
+pub(crate) const SAVE_IS_A_MOUNT: bool = true;
+
 /// Whether this core carries the embedded module at all.
 pub(crate) fn available() -> bool {
     Artifact::available(AOT, STDLIB)

@@ -433,6 +433,56 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// Whether the frontend's save directory may be used for this game.
+///
+/// Two different rules, for two different reasons:
+///
+/// - the save directory is where the core writes the engine's settings
+///   (`susanoo-libretro.json`) and where the game's own saves go
+///   (`susanooDataPath`), so it may be neither the game's folder nor anything
+///   inside it — that is a plain write into a game, in both runtimes;
+/// - a save directory that is a *parent* of the game is harmless in the native
+///   runtime: the engine's writes are pinned to it and to the data root, and
+///   nothing else is mounted, so it gets a warning. In the WASM runtime that
+///   directory **is** the guest's writable `/save` mount, so a parent of the
+///   game would let the guest write the game's own files: there it is refused.
+///
+/// `Ok(Some(warning))` is a load that goes on; `Err(reason)` is a refusal. Both
+/// paths must exist (the caller makes the save directory first).
+fn check_save_directory(game: &Path, save: &Path) -> Result<Option<String>, String> {
+    let (Ok(game), Ok(save)) = (game.canonicalize(), save.canonicalize()) else {
+        return Err(format!(
+            "the save directory {} and the game {} must both exist",
+            save.display(),
+            game.display()
+        ));
+    };
+    if save.starts_with(&game) {
+        return Err(format!(
+            "the save directory {} is the game's folder or inside it",
+            save.display()
+        ));
+    }
+    if game.starts_with(&save) {
+        let warning = format!(
+            "the save directory {} is a parent of the game {}; the game's saves go there and \
+             the engine's own files stay in their data directory",
+            save.display(),
+            game.display()
+        );
+        if runtime::SAVE_IS_A_MOUNT {
+            return Err(format!(
+                "the save directory {} must be separate from the game {}: it is the guest's \
+                 writable mount",
+                save.display(),
+                game.display()
+            ));
+        }
+        return Ok(Some(warning));
+    }
+    Ok(None)
+}
+
 /// The companion channel's C ABI (`susanoo-app`'s `companion::abi`) belongs to
 /// this library's exports: a frontend reads snapshots, submits picks and asks the
 /// game to save itself from the same `.so` it loads as the core. A reference from
@@ -559,10 +609,24 @@ fn load(info: *const GameInfo) -> bool {
         return false;
     };
     let system = env_directory(abi::environment::GET_SYSTEM_DIRECTORY);
-    // Validate the writable capability before writing even the configuration:
-    // the core writes the engine's settings into the save directory, so it must
-    // exist and must not be the game's own folder (or a parent of it), which
-    // nothing may write into.
+    // The save directory must exist before anything writes into it. It is made
+    // absolute (and canonical where it can be) **here**, before the engine
+    // changes the process's working directory to the game's folder: a relative
+    // path would otherwise be resolved against the game and put the game's own
+    // saves — and the engine's settings file — inside the game.
+    let save = match std::path::absolute(&save) {
+        Ok(save) => save,
+        Err(err) => {
+            log(
+                log_level::ERROR,
+                &format!(
+                    "retro_load_game: cannot resolve the save directory {} ({err})",
+                    save.display()
+                ),
+            );
+            return false;
+        }
+    };
     if let Err(err) = std::fs::create_dir_all(&save) {
         log(
             log_level::ERROR,
@@ -573,18 +637,14 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     }
-    if !matches!((game.canonicalize(), save.canonicalize()),
-        (Ok(game), Ok(save)) if !save.starts_with(&game) && !game.starts_with(&save))
-    {
-        log(
-            log_level::ERROR,
-            &format!(
-                "retro_load_game: the save directory {} must be separate from the game {}",
-                save.display(),
-                game.display()
-            ),
-        );
-        return false;
+    let save = save.canonicalize().unwrap_or(save);
+    match check_save_directory(&game, &save) {
+        Ok(Some(warning)) => log(log_level::WARN, &format!("retro_load_game: {warning}")),
+        Ok(None) => {}
+        Err(reason) => {
+            log(log_level::ERROR, &format!("retro_load_game: {reason}"));
+            return false;
+        }
     }
     if let Err(err) = runtime::write_config(&save) {
         log(
@@ -643,12 +703,14 @@ fn unload() {
     let Some(mut core) = core().take() else {
         return;
     };
+    // A thread that could not be stopped is still alive, and it may still read
+    // the engine's data root (its path cache, a save identity). Taking the root
+    // away from under it would send its next write to the working directory —
+    // the game's folder. So the root goes only when the thread is really gone.
     if core.stop() {
         susanoo::frame_sink::set(None);
+        data_dir::release_engine();
     }
-    // One game per process, but a failed load must not leave its data root
-    // behind for the next caller's diagnostics.
-    data_dir::clear();
 }
 
 /* ---- libretro's entry points --------------------------------------------- */
@@ -1135,6 +1197,71 @@ mod tests {
         );
         assert_eq!(game_dir(&dir.join("missing/Game.ini")), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The save directory is where the core writes the engine's settings and
+    /// the game's own saves: it may be neither the game's folder nor inside it.
+    /// Both runtimes refuse that (a plain write into a game).
+    #[test]
+    fn a_save_directory_inside_the_game_is_refused() {
+        let root =
+            std::env::temp_dir().join(format!("susanoo-libretro-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        std::fs::create_dir_all(game.join("Data")).unwrap();
+        std::fs::write(game.join("Game.ini"), b"[Game]\n").unwrap();
+        let inside = game.join("saves");
+        std::fs::create_dir_all(&inside).unwrap();
+
+        for save in [game.clone(), inside] {
+            let reason = check_save_directory(&game, &save)
+                .expect_err("the game's folder and a folder inside it are refused");
+            assert!(
+                reason.contains("is the game's folder or inside it"),
+                "{reason}"
+            );
+        }
+        // A sibling is the ordinary case: the game's saves go there.
+        let sibling = root.join("save");
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert_eq!(check_save_directory(&game, &sibling), Ok(None));
+
+        // Both must exist: the caller makes the save directory first.
+        assert!(
+            check_save_directory(&game, &root.join("missing"))
+                .expect_err("a save directory that is not there is refused")
+                .contains("must both exist")
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A save directory that is a **parent** of the game is a warning natively
+    /// (the engine's writes are pinned to it and to the data root, so the game
+    /// stays untouched) and a refusal in the WASM runtime, where that directory
+    /// is the guest's writable `/save` mount.
+    #[test]
+    fn a_save_directory_above_the_game_is_a_warning_or_a_refusal() {
+        let root =
+            std::env::temp_dir().join(format!("susanoo-libretro-parent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("pc/games/title");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Game.ini"), b"[Game]\n").unwrap();
+
+        let outcome = check_save_directory(&game, &root);
+        if runtime::SAVE_IS_A_MOUNT {
+            let reason = outcome.expect_err("the guest's writable mount must not hold the game");
+            assert!(
+                reason.contains("must be separate from the game"),
+                "{reason}"
+            );
+        } else {
+            let warning = outcome
+                .expect("the native runtime loads a game under the host's save root")
+                .expect("with a warning");
+            assert!(warning.contains("is a parent of the game"), "{warning}");
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

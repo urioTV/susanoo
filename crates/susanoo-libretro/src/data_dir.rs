@@ -67,39 +67,56 @@ pub fn set(dir: Option<PathBuf>) {
 }
 
 /// The directory in force: the one the host named, else the environment's.
+///
+/// The environment variable gets the same rule as the C setter: a relative
+/// path is refused with a warning, because the engine changes the process's
+/// working directory to the game's folder and the working directory must never
+/// decide where the engine writes.
 pub fn configured() -> Option<PathBuf> {
     if let Some(dir) = slot().clone() {
         return Some(dir);
     }
-    std::env::var_os(ENV)
+    let dir = std::env::var_os(ENV)
         .map(PathBuf::from)
-        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|dir| !dir.as_os_str().is_empty())?;
+    if !dir.is_absolute() {
+        crate::log(
+            crate::abi::log_level::WARN,
+            &format!(
+                "data: {ENV}={} is not an absolute path; the engine's files go under the \
+                 frontend's save directory instead",
+                dir.display()
+            ),
+        );
+        return None;
+    }
+    Some(dir)
 }
 
 /// The data root one load uses: the host's (or the environment's) directory,
 /// else `<save>/.susanoo`. A directory inside the game's folder is refused with
 /// a warning — nothing may be written into a game — and the fallback stands.
 ///
-/// The path is made absolute but not created: the runtime that owns the engine
-/// makes it (and hands it over) before the start-up reads it.
+/// The directory is not created here: the runtime that owns the engine makes
+/// it (and hands it over) before the start-up reads it. Both ways of naming it
+/// are absolute by the time this sees them.
 pub fn resolve(game: &Path, save: &Path) -> PathBuf {
     let fallback = save.join(FALLBACK);
-    let Some(chosen) = configured() else {
+    let Some(dir) = configured() else {
         return fallback;
     };
-    let absolute = std::path::absolute(&chosen).unwrap_or(chosen);
-    if inside(&absolute, game) {
+    if inside(&dir, game) {
         crate::log(
             crate::abi::log_level::WARN,
             &format!(
                 "data: {} is inside the game's folder; the engine's files go under {}",
-                absolute.display(),
+                dir.display(),
                 fallback.display()
             ),
         );
         return fallback;
     }
-    absolute
+    dir
 }
 
 /// Whether `dir` is (or would be made) inside the game's folder. A directory
@@ -122,11 +139,17 @@ pub fn apply(dir: Option<PathBuf>) {
     susanoo_core::settings::set_data_dir_override(dir);
 }
 
-/// Back to the environment's root (the core is being let go of).
-pub fn clear() {
+/// Gives the engine's data root back to its environment default, once the
+/// engine's thread is gone (the core is being let go of).
+///
+/// The directory the **frontend named stays**: a runtime that can boot again
+/// (`wasm-runtime`) would otherwise silently fall back to `<save>/.susanoo`
+/// for its second game, although the host named its directory once, before the
+/// first `retro_load_game`. Only [`crate::susanoo_libretro_set_data_dir`] with
+/// a null path forgets the host's choice.
+pub fn release_engine() {
     #[cfg(feature = "native-runtime")]
     apply(None);
-    *slot() = None;
 }
 
 #[cfg(test)]
@@ -144,12 +167,25 @@ mod tests {
     }
 
     /// A relative directory is refused with a warning: the working directory
-    /// must never decide where the engine writes.
+    /// must never decide where the engine writes. The C entry point and the
+    /// environment variable get the same rule.
     #[test]
     fn a_relative_path_is_refused() {
-        clear();
+        // SAFETY: this test controls the process's environment (the other data
+        // directory tests run in their own processes under nextest).
+        unsafe { std::env::remove_var(ENV) };
         set(Some(PathBuf::from("susanoo-data")));
         assert_eq!(configured(), None);
+        // SAFETY: as above.
+        unsafe { std::env::set_var(ENV, "relative-data") };
+        assert_eq!(
+            configured(),
+            None,
+            "a relative environment value is refused too"
+        );
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(ENV) };
+        set(None);
     }
 
     /// The directory the host names is the engine's data root, and clearing it
@@ -167,7 +203,7 @@ mod tests {
         // of this binary changes it).
         unsafe { std::env::remove_var(ENV) };
 
-        clear();
+        set(None);
         assert_eq!(
             resolve(&game, &save),
             save.join(FALLBACK),
@@ -193,8 +229,21 @@ mod tests {
         set(Some(game.join("susanoo")));
         assert_eq!(resolve(&game, &save), save.join(FALLBACK));
 
-        clear();
+        // Letting the engine's root go gives the environment's back, and the
+        // frontend's named directory stays: a reusable runtime boots a second
+        // game in this process and the host named it once.
+        set(Some(engine.clone()));
+        apply(Some(engine.clone()));
+        assert_eq!(susanoo_core::settings::data_dir(), engine);
+        release_engine();
         assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
+        assert_eq!(
+            configured(),
+            Some(engine),
+            "the frontend's directory outlives the engine's root"
+        );
+
+        set(None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -205,14 +254,14 @@ mod tests {
         let dir = temp("env");
         // SAFETY: as above.
         unsafe { std::env::set_var(ENV, "relative-data") };
-        clear();
-        assert_eq!(configured(), Some(PathBuf::from("relative-data")));
+        set(None);
+        assert_eq!(configured(), None, "a relative value names nothing");
         // SAFETY: as above.
         unsafe { std::env::set_var(ENV, dir.join("from-env")) };
         assert_eq!(configured(), Some(dir.join("from-env")));
         set(Some(dir.join("from-host")));
         assert_eq!(configured(), Some(dir.join("from-host")));
-        clear();
+        set(None);
         // SAFETY: as above.
         unsafe { std::env::remove_var(ENV) };
         assert_eq!(configured(), None);
