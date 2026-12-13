@@ -4,6 +4,7 @@
 #
 #   nix develop .#default -c ./crates/susanoo-libretro/build-android.sh
 #   ABIS=x86_64 ./crates/susanoo-libretro/build-android.sh   # the emulator ABI only
+#   RUNTIME=wasm ABIS=x86_64 ./crates/susanoo-libretro/build-android.sh
 #
 # This is the PokeDaisy artifact: the app loads
 # libsusanoo_libretro.so from its own native libraries (jniLibs/<abi>/) and
@@ -18,18 +19,21 @@
 #   API             Android API level (default 28, as android/compose/build-apk.sh)
 #   PROFILE         release (default) or debug
 #   STRIP           STRIP=0 keeps the symbols
+#   RUNTIME         native (default) or wasm; see below
 #   CARGO_TARGET_DIR  default android/out/target
 #   OUT             default android/out/libretro
-#   WASM_RUNTIME    kept for old invocations; every build bundles the WASI
-#                   engine now, so only 1 (the default) is accepted
+#   WASM_RUNTIME    deprecated: 1 means RUNTIME=wasm
+#
+# RUNTIME=native builds the supported core: the native engine with its CRuby
+# 3.1 linked statically (the game runs in this process, on the engine's own
+# thread). RUNTIME=wasm builds the optional, unsupported one, where the game
+# runs as a WASI module and CRuby is not linked at all; it is kept buildable for
+# the save-state path and needs the guest bundle
+# (crates/susanoo-guest/build-artifacts.sh).
 #
 # Ruby is the engine's mkxp-z fork for the target ABI (runtime/ruby-android),
-# and it is a *build-time* input only: no code in the core reaches the native
-# engine, so the linker drops CRuby (no byte of it ships — the same as a release
-# APK, docs/android.md's "The native engine in a release APK"), and the Ruby a
-# game runs on is the one inside the embedded WASI guest. The host Ruby only
-# reads the target's rbconfig (the same wrapper android/compose/build-apk.sh
-# makes).
+# and in both modes it is a *build-time* input: the host Ruby only reads the
+# target's rbconfig (the same wrapper android/compose/build-apk.sh makes).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,10 +41,10 @@ ABIS="${ABIS:-x86_64 arm64-v8a}"
 API="${API:-28}"
 PROFILE="${PROFILE:-release}"
 STRIP="${STRIP:-1}"
+RUNTIME="${RUNTIME:-native}"
 OUT="${OUT:-$ROOT/android/out/libretro}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/android/out/target}"
 HOST_RUBY="$ROOT/runtime/ruby-host/install/bin/ruby"
-WASM_RUNTIME="${WASM_RUNTIME:-1}"
 
 say() { printf '==> %s\n' "$*"; }
 fail() {
@@ -50,6 +54,20 @@ fail() {
 need() {
   [ -n "${!1:-}" ] || fail "$1 is not set: run inside 'nix develop .#default'"
 }
+
+# WASM_RUNTIME was the cutover's switch; RUNTIME is the name now.
+if [ -n "${WASM_RUNTIME:-}" ]; then
+  [ "$WASM_RUNTIME" = 1 ] ||
+    fail "WASM_RUNTIME=0 is gone: RUNTIME=native is the default and RUNTIME=wasm builds the guest core"
+  say "WASM_RUNTIME is deprecated: build with RUNTIME=wasm"
+  RUNTIME=wasm
+fi
+
+case "$RUNTIME" in
+  native) feature_flags=(--no-default-features --features pokedaisy-companion,native-runtime) ;;
+  wasm) feature_flags=(--no-default-features --features pokedaisy-companion,wasm-runtime) ;;
+  *) fail "RUNTIME must be native (the default) or wasm, not '$RUNTIME'" ;;
+esac
 
 need ANDROID_HOME
 need ANDROID_NDK_HOME
@@ -61,6 +79,14 @@ READELF="$TOOLCHAIN/llvm-readelf"
 NM="$TOOLCHAIN/llvm-nm"
 STRIPPER="$TOOLCHAIN/llvm-strip"
 for tool in "$READELF" "$NM"; do [ -x "$tool" ] || fail "missing NDK tool: $tool"; done
+
+triple_of() {
+  case "$1" in
+    arm64-v8a) echo aarch64-linux-android ;;
+    x86_64) echo x86_64-linux-android ;;
+    *) fail "unsupported ABI: $1 (the Core's are arm64-v8a and x86_64)" ;;
+  esac
+}
 
 ruby_rbconfig() {
   ls "$ROOT"/runtime/ruby-android/install/"$1"/lib/ruby/3.1.0/*/rbconfig.rb 2>/dev/null | head -1
@@ -75,11 +101,13 @@ VRETRO="$VRETRO retro_set_audio_sample retro_set_audio_sample_batch retro_set_in
 VRETRO="$VRETRO retro_set_input_state retro_load_game retro_get_system_av_info retro_get_region"
 VRETRO="$VRETRO retro_cheat_reset retro_cheat_set retro_serialize_size retro_serialize"
 VRETRO="$VRETRO retro_unserialize"
-# The optional extension (not libretro): the trusted, app-owned preload and the
-# directory the engine keeps its own files in.
+# The optional extensions (not libretro): the trusted, app-owned preload, the
+# directory the engine keeps its own files in, and the host-driven
+# fast-forward and audio top-up (PokeDaisy's own pacing).
 VRETRO="$VRETRO susanoo_libretro_api_version susanoo_libretro_set_preload"
-VRETRO="$VRETRO susanoo_libretro_set_data_dir"
-# The WASM build's optional save-state helpers (0/absent in a native build).
+VRETRO="$VRETRO susanoo_libretro_set_data_dir susanoo_libretro_fast"
+VRETRO="$VRETRO susanoo_libretro_audio_more"
+# The save-state helpers: absent/0 in a native build, live in the WASM one.
 VRETRO="$VRETRO susanoo_libretro_wasm_available susanoo_libretro_state_load_limit"
 # The companion channel's C ABI (crates/susanoo-app/include/susanoo_companion.h),
 # exported from this library because it is the one the app loads.
@@ -89,23 +117,21 @@ VRETRO="$VRETRO susanoo_companion_request susanoo_companion_request_result"
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)
 
-[ "$WASM_RUNTIME" = 1 ] || fail "WASM_RUNTIME=0 is gone: the core runs the game as a WASI module"
+# The WASI guest's bundle, once for every ABI, when that runtime was asked for.
+declare -A GUEST_AOT=() GUEST_STDLIB=()
+if [ "$RUNTIME" = wasm ]; then
+  export GUEST_ROOT="$ROOT/target/wasm-guest"
+  export GUEST_OUT="$GUEST_ROOT/out"
+  artifacts="$("$ROOT/crates/susanoo-guest/build-artifacts.sh" $ABIS)"
+  while IFS=$'\t' read -r tag abi triple aot stdlib; do
+    [ "$tag" = artifact ] || continue
+    GUEST_AOT[$abi]="$aot"
+    GUEST_STDLIB[$abi]="$stdlib"
+  done <<<"$artifacts"
+fi
 
-feature_flags=(--features wasm-runtime)
-# One guest build, then the AOT module of each ABI and the shared stdlib, made by
-# the tool every packaging path uses (crates/susanoo-guest/build-artifacts.sh).
-export GUEST_ROOT="$ROOT/target/wasm-guest"
-export GUEST_OUT="$GUEST_ROOT/out"
-artifacts="$("$ROOT/crates/susanoo-guest/build-artifacts.sh" $ABIS)"
-
-while IFS=$'\t' read -r tag abi triple aot stdlib; do
-  [ "$tag" = artifact ] || continue
-  export SUSANOO_GUEST_AOT="$aot"
-  export SUSANOO_GUEST_STDLIB="$stdlib"
-  # The guest is this core's only game runtime: both artifacts are embedded
-  # byte for byte below, so an empty one is a core that cannot boot a game.
-  [ -s "$SUSANOO_GUEST_AOT" ] && [ -s "$SUSANOO_GUEST_STDLIB" ] ||
-    fail "no WASI guest artifacts for $abi (see crates/susanoo-guest/build-artifacts.sh)"
+for abi in $ABIS; do
+  triple="$(triple_of "$abi")"
   rbconfig="$(ruby_rbconfig "$abi")"
   [ -n "$rbconfig" ] || fail "no Ruby for $abi: run 'ABI=$abi runtime/ruby-android/build.sh all'"
   target_os="$(sed -n 's/^ *CONFIG\["target_os"\] = "\([^"]*\)".*/\1/p' "$rbconfig" | head -1)"
@@ -115,8 +141,22 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
   printf '#!/bin/sh\nexec "%s" -I "%s" "$@"\n' "$HOST_RUBY" "$(dirname "$rbconfig")" >"$wrapper"
   chmod +x "$wrapper"
 
+  wasm_aot=""
+  wasm_stdlib=""
+  if [ "$RUNTIME" = wasm ]; then
+    wasm_aot="${GUEST_AOT[$abi]:-}"
+    wasm_stdlib="${GUEST_STDLIB[$abi]:-}"
+    # The guest is this core's only game runtime: both artifacts are embedded
+    # byte for byte below, so an empty one is a core that cannot boot a game.
+    [ -s "$wasm_aot" ] && [ -s "$wasm_stdlib" ] ||
+      fail "no WASI guest artifacts for $abi (see crates/susanoo-guest/build-artifacts.sh)"
+    export SUSANOO_GUEST_AOT="$wasm_aot"
+    export SUSANOO_GUEST_STDLIB="$wasm_stdlib"
+  fi
+
   # rb-sys bundles libruby-static.a into its own rlib when it is compiled, so a
   # rebuilt Ruby (runtime/ruby-android/build.sh) is not seen until rb-sys is.
+  # True in both modes: `susanoo-ruby` is compiled for the target either way.
   archive="$ROOT/runtime/ruby-android/install/$abi/lib/libruby-static.a"
   deps="$CARGO_TARGET_DIR/$triple/$PROFILE/deps"
   # The archive is newer than every rb-sys rlib built so far.
@@ -128,7 +168,7 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
       "$CARGO_TARGET_DIR/$triple/$PROFILE"/build/rb-sys-*
   fi
 
-  say "libsusanoo_libretro.so ($abi, $PROFILE, api $API)"
+  say "libsusanoo_libretro.so ($abi, $PROFILE, api $API, runtime $RUNTIME)"
   (cd "$ROOT" && \
     RUBY="$wrapper" \
     RBCONFIG_target_os="$target_os" \
@@ -137,21 +177,25 @@ while IFS=$'\t' read -r tag abi triple aot stdlib; do
 
   built="$CARGO_TARGET_DIR/$triple/$PROFILE/libsusanoo_libretro.so"
   [ -f "$built" ] || fail "cargo produced no $built"
-  # This core has one game runtime, the WASI guest (`wasm-runtime` is the only
-  # mode), and no code in it reaches the native engine: the linker drops CRuby
-  # and the static archive's extension table with it. An artifact that carries
-  # the marker therefore has a native runtime back, which this core does not
-  # drive — the same guard android/compose/build-apk.sh applies to the release
-  # APK, so it cannot regress quietly.
-  if grep -aq 'cgi/escape.so' "$built"; then
-    fail "$built links the native CRuby; the core runs games in the WASI guest only"
-  fi
-  # What the core must carry instead is the guest itself, as the bytes this
-  # build embedded: this ABI's AOT module and the pinned Ruby standard library
-  # (`include_bytes!` in susanoo-app's build.rs, empty when the inputs were not
-  # set). Only the data can say so — the release profile has already stripped
-  # the symbol table, and a size would not tell the guest from anything else.
-  if ! python3 - "$built" "$SUSANOO_GUEST_AOT" "$SUSANOO_GUEST_STDLIB" <<'PY'; then
+  dest="$OUT/$abi"
+  mkdir -p "$dest"
+  cp "$built" "$dest/libsusanoo_libretro.so"
+
+  # What the artifact must carry is the runtime it was built for. Both are
+  # checked from the library's own bytes (the release profile has stripped the
+  # symbol table, so only data can answer): the native core links the engine's
+  # CRuby 3.1 statically (`cgi/escape.so`, its extension table, is the marker
+  # android/compose/build-apk.sh uses), and the WASM core embeds this ABI's AOT
+  # module and the pinned Ruby standard library instead.
+  if [ "$RUNTIME" = native ]; then
+    grep -aq 'cgi/escape.so' "$dest/libsusanoo_libretro.so" ||
+      fail "$abi libsusanoo_libretro.so carries no native CRuby: RUNTIME=native needs runtime/ruby-android/install/$abi"
+    printf '    %s: native CRuby 3.1 linked in\n' "$abi"
+  else
+    if grep -aq 'cgi/escape.so' "$dest/libsusanoo_libretro.so"; then
+      fail "$abi libsusanoo_libretro.so links the native CRuby; RUNTIME=wasm runs games in the WASI guest only"
+    fi
+    if ! python3 - "$dest/libsusanoo_libretro.so" "$wasm_aot" "$wasm_stdlib" <<'PY'; then
 import sys
 
 library = open(sys.argv[1], "rb").read()
@@ -160,15 +204,13 @@ for name, path in (("AOT module", sys.argv[2]), ("stdlib", sys.argv[3])):
     if not data or data not in library:
         sys.exit(f"the {name} ({path}) is not embedded in {sys.argv[1]}")
 PY
-    fail "$abi $built does not embed the WASI guest (AOT $SUSANOO_GUEST_AOT, stdlib $SUSANOO_GUEST_STDLIB)"
+      fail "$abi $dest/libsusanoo_libretro.so does not embed the WASI guest (AOT $wasm_aot, stdlib $wasm_stdlib)"
+    fi
+    printf '    %s: guest only; no native CRuby in the library\n' "$abi"
+    printf '    %s: WASI guest embedded (AOT %s MiB, stdlib %s MiB)\n' "$abi" \
+      "$(( $(stat -c %s "$wasm_aot") / 1048576 ))" \
+      "$(( $(stat -c %s "$wasm_stdlib") / 1048576 ))"
   fi
-  printf '    %s: guest only; no native CRuby in the library\n' "$abi"
-  printf '    %s: WASI guest embedded (AOT %s MiB, stdlib %s MiB)\n' "$abi" \
-    "$(( $(stat -c %s "$SUSANOO_GUEST_AOT") / 1048576 ))" \
-    "$(( $(stat -c %s "$SUSANOO_GUEST_STDLIB") / 1048576 ))"
-  dest="$OUT/$abi"
-  mkdir -p "$dest"
-  cp "$built" "$dest/libsusanoo_libretro.so"
 
   # The libretro entry points and the companion ABI: a core is only useful to
   # the app if every one of them is exported by name (not stripped, not LTO'd
@@ -182,7 +224,8 @@ PY
 
   # Only Android system libraries may be needed: the core is loaded from the
   # app's own native library folder and ships nothing else. No Ruby library is
-  # needed: the game's Ruby is inside the embedded guest.
+  # needed either: the native core links CRuby statically and the WASM core
+  # carries it inside the embedded guest.
   needed="$("$READELF" -d "$dest/libsusanoo_libretro.so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
   for lib in $needed; do
     case "$lib" in
@@ -200,6 +243,6 @@ PY
     chmod u+w "$dest/libsusanoo_libretro.so"
     "$STRIPPER" --strip-unneeded "$dest/libsusanoo_libretro.so"
   fi
-done <<<"$artifacts"
+done
 
-say "done: $OUT/<abi>/libsusanoo_libretro.so"
+say "done ($RUNTIME): $OUT/<abi>/libsusanoo_libretro.so"
