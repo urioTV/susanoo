@@ -74,7 +74,8 @@ impl Session {
         // any script runs.
         // Remembered in the host's data root (keyed by the files' names, sizes and times), so a big game folder is
         // read in full once rather than at every start.
-        let identity = artifact.identity_cached(game, config, preload, &data.join(IDENTITY_CACHE))?;
+        let identity =
+            artifact.identity_cached(game, config, preload, &data.join(IDENTITY_CACHE))?;
         let game_path = game.canonicalize()?;
         let data_path = data.canonicalize()?;
         let save_path = saves.map(Path::canonicalize).transpose()?;

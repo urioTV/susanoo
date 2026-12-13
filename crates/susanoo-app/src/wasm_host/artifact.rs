@@ -107,7 +107,12 @@ impl Artifact {
         // at most a few: written beside, then moved over the old file.
         let mut lines = vec![format!("{key} {}", hex(&id))];
         if let Ok(text) = fs::read_to_string(cache) {
-            lines.extend(text.lines().filter(|l| !l.starts_with(&key)).take(7).map(str::to_owned));
+            lines.extend(
+                text.lines()
+                    .filter(|l| !l.starts_with(&key))
+                    .take(7)
+                    .map(str::to_owned),
+            );
         }
         let tmp = cache.with_extension("tmp");
         if fs::write(&tmp, lines.join("\n") + "\n").is_ok() {
@@ -251,7 +256,10 @@ fn shape_key(
     let name = game.as_os_str().as_encoded_bytes();
     hash.update((name.len() as u64).to_le_bytes());
     hash.update(name);
-    for entry in walkdir::WalkDir::new(&game).sort_by_file_name().min_depth(1) {
+    for entry in walkdir::WalkDir::new(&game)
+        .sort_by_file_name()
+        .min_depth(1)
+    {
         let entry = entry.map_err(io::Error::other)?;
         let kind = entry.file_type();
         if !kind.is_file() && !kind.is_dir() {
@@ -281,10 +289,12 @@ fn shape_key(
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
 }
 
 fn unhex(text: &str) -> Option<[u8; 32]> {
@@ -477,15 +487,26 @@ mod tests {
             fs::write(&cache, format!("{key} {}\n", hex(&id))).unwrap();
             id
         };
-        assert_eq!(full, artifact_identity(&game), "first start: the full identity");
+        assert_eq!(
+            full,
+            artifact_identity(&game),
+            "first start: the full identity"
+        );
         assert!(cached(&game).0, "remembered");
-        assert_eq!(full, artifact_identity(&game), "second start: the same identity");
+        assert_eq!(
+            full,
+            artifact_identity(&game),
+            "second start: the same identity"
+        );
         // A changed file (its size) misses the key: the identity is hashed again.
         fs::write(game.join("a.txt"), b"three").unwrap();
         assert!(!cached(&game).0, "a changed size is a new key");
         let changed = artifact_identity(&game);
         assert_ne!(full, changed);
-        assert_eq!(changed, identity(b"build", b"stdlib", &game, &config, None).unwrap());
+        assert_eq!(
+            changed,
+            identity(b"build", b"stdlib", &game, &config, None).unwrap()
+        );
         let _ = fs::remove_dir_all(&game);
     }
 
