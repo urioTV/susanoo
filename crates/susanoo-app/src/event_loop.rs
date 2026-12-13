@@ -683,6 +683,13 @@ pub(crate) fn request_termination(state: *mut c_void) {
 
 /// Asks the run to reset (F12's path), for a host with no keyboard: the RGSS
 /// thread resets the game at its next frame boundary. A no-op before a run.
+///
+/// The two flags are F12's press **and release** in one call: a host with no
+/// keyboard does not hold the key. That matters, because the graphics reset
+/// that follows the request repaints until `RESET_FINISH` says the key was let
+/// go (`graphics_engine::reset`) — and with the key "held" forever the RGSS
+/// thread would repaint instead of running the game again. The key path
+/// (`handle_key_down`/`handle_key_up`) still writes them separately.
 pub fn request_reset() {
     let Some((sync, _event)) = crate::engine::current_run() else {
         return;
@@ -691,7 +698,7 @@ pub fn request_reset() {
     // (written exactly as the F12 key path writes them).
     unsafe {
         (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::RESET, 1);
-        (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::RESET_FINISH, 0);
+        (crate::sync_host::HOST_SYNC.set_flag)(sync, crate::sync_host::flag::RESET_FINISH, 1);
     }
 }
 
