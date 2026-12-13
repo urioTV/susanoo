@@ -21,15 +21,25 @@
 //! is `<dir>/cache/paths`, the save identities are `<dir>/saves/<game>-<id>`
 //! and the settings file is `<dir>/settings.json` (a game's own **saves** are
 //! separate and stay in the frontend's save directory,
-//! `System.data_directory`). With neither set the engine's environment default
-//! stands, exactly as on the desktop harness. Nothing is written into the
-//! game's folder either way.
+//! `System.data_directory`).
+//!
+//! A load resolves the root with [`resolve`]: the host's directory, else the
+//! environment's, else `<frontend's save directory>/.susanoo` — and never a
+//! directory inside the game's folder, which is refused (with the fallback
+//! standing) even when the host named it. The native runtime hands the resolved
+//! directory to the engine with [`apply`] before the start-up reads it; the
+//! WASI guest gets it as its `/data` mount. Nothing is written into the game's
+//! folder either way.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// The environment variable a host may use instead of the C entry point.
 pub const ENV: &str = "SUSANOO_LIBRETRO_DATA_DIR";
+
+/// The directory a load falls back to inside the frontend's save directory
+/// when the host named none.
+const FALLBACK: &str = ".susanoo";
 
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -66,8 +76,56 @@ pub fn configured() -> Option<PathBuf> {
         .filter(|dir| !dir.as_os_str().is_empty())
 }
 
+/// The data root one load uses: the host's (or the environment's) directory,
+/// else `<save>/.susanoo`. A directory inside the game's folder is refused with
+/// a warning — nothing may be written into a game — and the fallback stands.
+///
+/// The path is made absolute but not created: the runtime that owns the engine
+/// makes it (and hands it over) before the start-up reads it.
+pub fn resolve(game: &Path, save: &Path) -> PathBuf {
+    let fallback = save.join(FALLBACK);
+    let Some(chosen) = configured() else {
+        return fallback;
+    };
+    let absolute = std::path::absolute(&chosen).unwrap_or(chosen);
+    if inside(&absolute, game) {
+        crate::log(
+            crate::abi::log_level::WARN,
+            &format!(
+                "data: {} is inside the game's folder; the engine's files go under {}",
+                absolute.display(),
+                fallback.display()
+            ),
+        );
+        return fallback;
+    }
+    absolute
+}
+
+/// Whether `dir` is (or would be made) inside the game's folder. A directory
+/// that does not exist yet is judged by its nearest existing ancestor.
+fn inside(dir: &Path, game: &Path) -> bool {
+    let Ok(game) = game.canonicalize() else {
+        return false;
+    };
+    dir.ancestors()
+        .find_map(|ancestor| ancestor.canonicalize().ok())
+        .is_some_and(|ancestor| ancestor.starts_with(&game))
+}
+
+/// Hands the resolved directory to the engine (`set_data_dir_override`), or
+/// gives the environment's root back. Called before the engine's start-up
+/// reads the path cache, the save identities or the settings file: only the
+/// native runtime reaches the engine, the WASI guest gets the mount instead.
+#[cfg(feature = "native-runtime")]
+pub fn apply(dir: Option<PathBuf>) {
+    susanoo_core::settings::set_data_dir_override(dir);
+}
+
 /// Back to the environment's root (the core is being let go of).
 pub fn clear() {
+    #[cfg(feature = "native-runtime")]
+    apply(None);
     *slot() = None;
 }
 
@@ -94,18 +152,50 @@ mod tests {
         assert_eq!(configured(), None);
     }
 
-    /// The host's directory outlives its call and clearing it restores the
-    /// environment's answer.
+    /// The directory the host names is the engine's data root, and clearing it
+    /// gives the environment's answer back. One test: the slot is process-wide.
+    #[cfg(feature = "native-runtime")]
     #[test]
-    fn a_hosts_directory_is_in_force_until_it_is_cleared() {
-        let dir = temp("root").join("engine");
-        clear();
-        set(Some(dir.clone()));
-        assert_eq!(configured(), Some(dir));
-        clear();
-        // SAFETY: this test owns the variable (no other test sets it).
+    fn a_hosts_directory_is_the_engines_data_root_until_it_is_cleared() {
+        let dir = temp("root");
+        let engine = dir.join("engine");
+        let game = dir.join("game");
+        let save = dir.join("save");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&save).unwrap();
+        // SAFETY: this test controls the process's environment (no other test
+        // of this binary changes it).
         unsafe { std::env::remove_var(ENV) };
-        assert_eq!(configured(), None);
+
+        clear();
+        assert_eq!(
+            resolve(&game, &save),
+            save.join(FALLBACK),
+            "no directory named: the frontend's save directory"
+        );
+        assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
+
+        set(Some(engine.clone()));
+        assert_eq!(resolve(&game, &save), engine.clone());
+        apply(Some(resolve(&game, &save)));
+        assert_eq!(susanoo_core::settings::data_dir(), engine);
+        assert_eq!(
+            susanoo_core::pathcache::default_cache_dir(),
+            engine.join("cache").join("paths"),
+            "the path cache is under the host's directory"
+        );
+        assert_eq!(
+            susanoo_core::settings::default_path(),
+            engine.join("settings.json")
+        );
+
+        // A directory inside the game is refused: a game is never written to.
+        set(Some(game.join("susanoo")));
+        assert_eq!(resolve(&game, &save), save.join(FALLBACK));
+
+        clear();
+        assert!(susanoo_core::settings::data_dir().ends_with("susanoo"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The environment is the other way in, and gets the same absolute-path
@@ -126,6 +216,6 @@ mod tests {
         // SAFETY: as above.
         unsafe { std::env::remove_var(ENV) };
         assert_eq!(configured(), None);
-        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

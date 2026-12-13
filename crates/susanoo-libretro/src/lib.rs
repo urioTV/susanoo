@@ -6,6 +6,26 @@
 //! points, and it embeds the same engine the Android application links
 //! (`susanoo-app`: the Ruby VM, the RGSS classes, the renderer, the mixer).
 //!
+//! # Runtimes: native by default, WASM optional
+//!
+//! The default build (`native-runtime`, `RUNTIME=native` in
+//! `build-android.sh`) runs the game in the **native engine**: this process's
+//! CRuby 3.1 and the Rust engine and renderer, on the engine's own thread
+//! (`native_runtime.rs`). That is the supported runtime and the one PokeDaisy
+//! loads.
+//!
+//! `wasm-runtime` (`RUNTIME=wasm`) is the alternative guest engine
+//! (`crates/susanoo-guest`, a Wasmtime AOT module with its own Ruby). It is
+//! kept buildable and is the only runtime with save states, and it is
+//! **unsupported**: the guest is not what a release of this core ships.
+//!
+//! Both are alternatives behind one [`Core`] and one small seam
+//! (`Game::boot`, `step`, `mix`, `key`, `reset`, `fast`, `stop`, the config
+//! writer): the same entry points, the same frame gate and pacing, the same
+//! callbacks, the same save-directory rules. Only the game's own execution
+//! differs. A build with both features selects the WASM runtime (so
+//! `--all-features` compiles); a build with neither does not compile.
+//!
 //! # What a frontend gives it
 //!
 //! `retro_game_info.path` is the game's `Game.ini` (or its folder); the folder
@@ -13,8 +33,8 @@
 //! (`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`) owns everything the game writes:
 //! the engine's data directory and the game's own saves point there, never
 //! into the game's folder. The system directory is read but nothing is
-//! installed from it yet (see `preload` for the one trusted script a
-//! frontend may name).
+//! installed from it yet (see `preload` for the one trusted script a frontend
+//! may name).
 //!
 //! The picture is software `XRGB8888`, one `retro_video_refresh_t` call per
 //! `retro_run`, read back from the frame the engine composed (wgpu, Vulkan
@@ -30,15 +50,17 @@
 //! takes the picture the engine published, tells the sink to let the next frame
 //! through, shows the picture and plays the sound for it. So the frontend owns
 //! the pacing — the engine's own frame clock is switched off at load
-//! (`graphics_host::set_frame_limit`) — and a slow frame is a slow `retro_run`,
-//! exactly as a software core behaves.
+//! (`graphics_host::set_external_pacing`) — and a slow frame is a slow
+//! `retro_run`, exactly as a software core behaves.
 //!
-//! # One game per process
+//! # One game per process, natively
 //!
 //! CRuby (the engine's Ruby) runs once per process: `ruby_cleanup` is final, and
-//! the engine's own tables are made once. `retro_load_game` therefore succeeds
-//! once; a second game in the same process is refused, with the reason logged
-//! (a frontend restarts its process for another game, as PokeDaisy does).
+//! the engine's own tables are made once. For the native runtime
+//! `retro_load_game` therefore succeeds once; a second game in the same process
+//! is refused, with the reason logged (a frontend restarts its process for
+//! another game, as PokeDaisy does).
+//!
 //! `retro_unload_game` asks the game to quit, releases the frame gate and waits
 //! for the engine's thread to finish before it returns — the library must never
 //! be unloaded under a running Rust or Ruby frame. If the thread does not stop
@@ -54,22 +76,42 @@
 //!
 //! # Not supported, by design
 //!
-//! Save states are the WASM build's only (`retro_serialize_size` is 0 in the
-//! native one), cheats are a no-op, memory maps are absent and there is no
-//! hardware rendering. The engine's own saves are the game's normal saves, not
-//! states.
+//! Save states are the WASM runtime's only (`retro_serialize_size` is 0 in the
+//! native one, which reports none), cheats are a no-op, memory maps are absent
+//! and there is no hardware rendering. The engine's own saves are the game's
+//! normal saves, not states.
 
 pub mod abi;
 mod data_dir;
 mod input;
 mod preload;
+
+// Only the selected runtime is compiled: with both features on the WASM one
+// wins, and an unused native runtime would be dead code (and warnings).
+#[cfg(all(feature = "native-runtime", not(feature = "wasm-runtime")))]
+mod native_runtime;
+#[cfg(feature = "wasm-runtime")]
 mod state;
+#[cfg(feature = "wasm-runtime")]
 mod wasm_runtime;
+
+// One runtime per build. Both on (`--all-features`) selects the WASM one: it is
+// the feature nobody enables by accident, and the native runtime is what the
+// default feature set gives.
+#[cfg(all(not(feature = "wasm-runtime"), feature = "native-runtime"))]
+use native_runtime as runtime;
+#[cfg(feature = "wasm-runtime")]
+use wasm_runtime as runtime;
+
+#[cfg(not(any(feature = "native-runtime", feature = "wasm-runtime")))]
+compile_error!(
+    "susanoo-libretro needs a game runtime: enable `native-runtime` (the default) or `wasm-runtime`"
+);
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use abi::{
@@ -163,12 +205,16 @@ fn env_directory(cmd: u32) -> Option<PathBuf> {
 /// Android's audio output likes, and cheap to resample anything to.
 const SAMPLE_RATE: u32 = 48000;
 
+/// The engine settings file the core writes into the frontend's save
+/// directory, passed as `--mkxpz-config=`.
+const CONFIG_NAME: &str = "susanoo-libretro.json";
+
 /// The game's folder is the one around its `Game.ini`.
 struct Core {
-    /// The game: the WASI engine, stepped by this core. It is the only way a
-    /// game runs here (`docs/rust-engine.md`).
-    guest: Box<wasm_runtime::Guest>,
-    /// The picture the frontend is showing (the engine's frame, taken).
+    /// The game, run by whichever runtime this build has. It is the only way a
+    /// game runs here.
+    runtime: Box<runtime::Game>,
+    /// The picture the frontend is showing (the runtime's frame, taken).
     front: Vec<u8>,
     /// What `retro_get_system_av_info` answers, as the game started.
     base: (u32, u32),
@@ -186,13 +232,24 @@ struct Core {
     game: PathBuf,
 }
 
-/// The one core of this process: the Ruby VM is single use.
+/// The one core of this process.
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
+
+/// Whether the engine's Ruby VM has been started in this process. A second VM
+/// is impossible (CRuby's cleanup is final), whatever became of the first game,
+/// so a runtime that cannot reuse its process refuses every later load.
+static VM_USED: AtomicBool = AtomicBool::new(false);
 /// Frames the core has produced, for the periodic memory line.
 static FRAME_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn core() -> MutexGuard<'static, Option<Core>> {
     CORE.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The engine's Ruby VM has started in this process (the native runtime calls
+/// this as soon as its thread is up).
+fn claim_vm() {
+    VM_USED.store(true, Ordering::SeqCst);
 }
 
 /// Runs one entry point with a panic turned into a log line: a panic must never
@@ -214,7 +271,7 @@ fn guarded<R>(fallback: R, name: &str, action: impl FnOnce() -> R) -> R {
 
 impl Core {
     /// One frame of the pad: poll the frontend, read its buttons and hand the
-    /// changed ones to the engine as the keys they are.
+    /// changed ones to the runtime as the keys they are.
     fn read_pad(&mut self) {
         let (Some(poll), Some(state)) = (input_poll(), input_state()) else {
             return;
@@ -232,9 +289,7 @@ impl Core {
             .map(|k| (k, true))
             .chain(released.into_iter().map(|k| (k, false)))
         {
-            if let Err(error) = self.guest.session.game().key(scancode, pressed) {
-                log(log_level::ERROR, &format!("WASM input: {error:#}"));
-            }
+            self.runtime.key(scancode, pressed);
         }
         self.pad = mask;
     }
@@ -244,67 +299,28 @@ impl Core {
         if self.shutdown_sent {
             return None;
         }
-        let guest = &mut *self.guest;
-        guest.snapshot = None;
-        match guest.session.game().step() {
-            Ok(true) => {}
-            Ok(false) => return None,
+        match self.runtime.step(&mut self.front) {
+            Ok(size) => size,
             Err(error) => {
-                log(log_level::ERROR, &format!("WASM step: {error:#}"));
-                return None;
+                log(log_level::ERROR, &format!("step: {error}"));
+                None
             }
         }
-        // A frame the renderer could not read back (no target yet) is not the
-        // end of the game: the frontend keeps the last picture.
-        let Some(size) = susanoo::render::capture_screen_rgba(&mut guest.rgba) else {
-            return Some(self.base);
-        };
-        self.front.clear();
-        self.front.reserve(guest.rgba.len());
-        for [r, g, b, _] in guest.rgba.as_chunks::<4>().0 {
-            self.front.extend_from_slice(&[*b, *g, *r, 0]);
-        }
-        Some(size)
     }
 
     fn snapshot(&mut self) -> Option<&[u8]> {
-        let guest = &mut *self.guest;
         if self.shutdown_sent {
             return None;
         }
-        if guest.snapshot.is_none() {
-            let identity = *guest.session.identity();
-            guest.snapshot =
-                match state::save(guest.session.game(), &identity, self.audio_owed, self.pad) {
-                    Ok(snapshot) => Some(snapshot),
-                    Err(error) => {
-                        log(log_level::WARN, &format!("WASM save state: {error:#}"));
-                        None
-                    }
-                };
-        }
-        guest.snapshot.as_deref()
+        self.runtime.snapshot(self.audio_owed, self.pad)
     }
 
     fn frame_rate(&mut self) -> f64 {
-        let fallback = self.fps as i32;
-        f64::from(
-            self.guest
-                .session
-                .game()
-                .frame_rate()
-                .unwrap_or(fallback)
-                .max(1),
-        )
+        self.runtime.frame_rate()
     }
 
     fn mix_audio(&mut self) {
-        for chunk in self.mix.chunks_mut(8192 * 2) {
-            if let Err(error) = self.guest.session.game().mix(chunk) {
-                log(log_level::ERROR, &format!("WASM audio: {error:#}"));
-                chunk.fill(0.0);
-            }
-        }
+        self.runtime.mix(&mut self.mix);
     }
 
     fn send_video(&self, (width, height): (u32, u32)) {
@@ -313,7 +329,7 @@ impl Core {
         };
         let pitch = width as usize * 4;
         // SAFETY: `front` holds exactly `width * height * 4` XRGB8888 bytes
-        // (the gate converted the engine's picture); the frontend's callback
+        // (the runtime converted the engine's picture); the frontend's callback
         // reads it for the call only.
         unsafe { video(self.front.as_ptr().cast(), width, height, pitch) };
     }
@@ -392,11 +408,14 @@ impl Core {
         call_env(abi::environment::SHUTDOWN, std::ptr::null_mut());
     }
 
-    /// Stops the game: the guest goes with this core, and nothing the pad
-    /// held survives into the next process's game.
-    fn stop(&mut self) {
+    /// Stops the game. Answers whether the runtime is gone (and so whether the
+    /// core may let the frame sink go): a thread that never stopped must not
+    /// have its sink replaced under it.
+    fn stop(&mut self) -> bool {
+        let stopped = self.runtime.stop();
         susanoo::companion::clear();
         susanoo::input::release_all();
+        stopped
     }
 }
 
@@ -412,17 +431,6 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
     };
     let dir = std::path::absolute(&dir).ok()?;
     dir.is_dir().then_some(dir)
-}
-
-/// Writes the engine's host configuration into the frontend's save directory:
-/// the data directory (where the game's own saves go) and the engine settings
-/// a core needs. Answers its path.
-fn host_config(save: &Path) -> Result<PathBuf, String> {
-    let path = save.join(wasm_runtime::CONFIG_NAME);
-    wasm_runtime::config()
-        .write(&path)
-        .map_err(|err| format!("{}: {err}", path.display()))?;
-    Ok(path)
 }
 
 /// The companion channel's C ABI (`susanoo-app`'s `companion::abi`) belongs to
@@ -443,6 +451,28 @@ fn keep_companion_abi() {
         susanoo::companion::abi::susanoo_companion_request as *const c_void,
         susanoo::companion::abi::susanoo_companion_request_result as *const c_void,
     ];
+}
+
+/// Hands the app's preload to the engine, before the game starts (the native
+/// runtime's path; the WASI guest's is `Options.preload`).
+#[cfg(all(feature = "native-runtime", not(feature = "wasm-runtime")))]
+fn opt_into_companion_channel(source: &str) {
+    #[cfg(feature = "pokedaisy-companion")]
+    {
+        susanoo::companion::enable_pokedaisy_preload(source.to_owned());
+        log(
+            log_level::WARN,
+            "preload: the app's preload and the companion channel are installed for this game",
+        );
+    }
+    #[cfg(not(feature = "pokedaisy-companion"))]
+    {
+        let _ = source;
+        log(
+            log_level::WARN,
+            "preload: a preload is configured but this build has no companion channel (feature pokedaisy-companion)",
+        );
+    }
 }
 
 fn load(info: *const GameInfo) -> bool {
@@ -476,6 +506,36 @@ fn load(info: *const GameInfo) -> bool {
             ),
         );
     }
+    // One game at a time: the core owns one game and the companion channel is
+    // process-wide, so a second load while one runs is refused.
+    if core().is_some() {
+        log(
+            log_level::ERROR,
+            "retro_load_game: a game is already loaded; the frontend must start a new process",
+        );
+        return false;
+    }
+    // A runtime whose VM cannot be started again refuses every later game,
+    // whatever became of the first one.
+    if !runtime::REUSABLE && VM_USED.load(Ordering::SeqCst) {
+        log(
+            log_level::ERROR,
+            "retro_load_game: a game already ran in this process (the Ruby VM is single use); \
+             the frontend must start a new process",
+        );
+        return false;
+    }
+    if !runtime::available() {
+        log(
+            log_level::ERROR,
+            &format!(
+                "retro_load_game: this core has no {} runtime",
+                runtime::NAME
+            ),
+        );
+        return false;
+    }
+
     // Software pictures only. A frontend that will not take XRGB8888 cannot be
     // given the picture, so the game is not started.
     let format = abi::pixel_format::XRGB8888;
@@ -498,98 +558,73 @@ fn load(info: *const GameInfo) -> bool {
         );
         return false;
     };
-    // One game per process: the core owns one guest and the companion channel
-    // is process-wide, so a second load while one runs is refused.
-    if core().is_some() {
+    let system = env_directory(abi::environment::GET_SYSTEM_DIRECTORY);
+    // Validate the writable capability before writing even the configuration:
+    // the core writes the engine's settings into the save directory, so it must
+    // exist and must not be the game's own folder (or a parent of it), which
+    // nothing may write into.
+    if let Err(err) = std::fs::create_dir_all(&save) {
         log(
             log_level::ERROR,
-            "retro_load_game: a game is already loaded; the frontend must start a new process",
+            &format!(
+                "retro_load_game: cannot use the save directory {} ({err})",
+                save.display()
+            ),
         );
         return false;
     }
-    // The game runs in the WASI guest and nowhere else: a core built without
-    // the module refuses the game instead of starting a second engine.
-    if !wasm_runtime::available() {
-        log(
-            log_level::ERROR,
-            "retro_load_game: this core has no WASM engine module",
-        );
-        return false;
-    }
-    // Validate the writable capability before writing even the configuration.
     if !matches!((game.canonicalize(), save.canonicalize()),
         (Ok(game), Ok(save)) if !save.starts_with(&game) && !game.starts_with(&save))
     {
         log(
             log_level::ERROR,
-            "retro_load_game: WASM needs an existing save directory separate from the game",
-        );
-        return false;
-    }
-    let Ok(host_conf) = host_config(&save) else {
-        log(
-            log_level::ERROR,
             &format!(
-                "retro_load_game: cannot write the engine's configuration in {}",
-                save.display()
+                "retro_load_game: the save directory {} must be separate from the game {}",
+                save.display(),
+                game.display()
             ),
         );
         return false;
-    };
-    drop(host_conf);
-    load_guest(game, &save)
-}
-
-fn load_guest(path: PathBuf, save: &Path) -> bool {
-    fn boot(path: &Path, save: &Path) -> wasmtime::Result<(wasm_runtime::Guest, (u32, u32), f64)> {
-        let data = data_dir::configured().unwrap_or_else(|| save.join(".susanoo"));
-        let game = path.canonicalize()?;
-        let ancestor = data.ancestors().find_map(|p| p.canonicalize().ok());
-        if ancestor.is_none_or(|ancestor| ancestor.starts_with(&game)) {
-            return Err(wasmtime::Error::msg(
-                "WASM data directory must be outside the game",
-            ));
-        }
-        std::fs::create_dir_all(&data)?;
-        let preload = if cfg!(feature = "pokedaisy-companion") {
-            preload::source()
-        } else {
-            None
-        };
-        let mut guest = wasm_runtime::Guest::boot(path, save, &data, preload.as_deref())?;
-        let base = guest.session.game().size()?;
-        let fps = f64::from(guest.session.game().frame_rate()?.max(1));
-        Ok((guest, base, fps))
+    }
+    if let Err(err) = runtime::write_config(&save) {
+        log(
+            log_level::ERROR,
+            &format!("retro_load_game: the engine's configuration: {err}"),
+        );
+        return false;
     }
 
     // The companion ABI must stay in this library's exports (a frontend calls
-    // it through the same `.so`).
+    // it through the same `.so`), whichever runtime runs the game.
     #[cfg(feature = "pokedaisy-companion")]
     keep_companion_abi();
-    susanoo::companion::clear();
-    susanoo::frame_sink::set(Some(Box::new(|_, _, _| {})));
-    let (guest, base, fps) = match boot(&path, save) {
-        Ok(guest) => guest,
-        Err(error) => {
-            log(
-                log_level::ERROR,
-                &format!("retro_load_game: WASM boot: {error:#}"),
-            );
-            susanoo::frame_sink::set(None);
+
+    let runtime = match runtime::Game::boot(&game, &save) {
+        Ok(runtime) => runtime,
+        Err(reason) => {
+            log(log_level::ERROR, &format!("retro_load_game: {reason}"));
             return false;
         }
     };
+    claim_vm();
+    let base = runtime.base();
+    let fps = runtime.fps();
     log(
         log_level::WARN,
         &format!(
-            "loaded {} via WASM: {}x{} at {fps} fps",
-            path.display(),
+            "loaded {} in {}: {}x{} at {fps} fps, {SAMPLE_RATE} Hz; saves in {}, system in {}",
+            game.display(),
+            runtime::NAME,
             base.0,
-            base.1
+            base.1,
+            save.display(),
+            system
+                .as_ref()
+                .map_or_else(|| "(none)".to_string(), |path| path.display().to_string())
         ),
     );
     *core() = Some(Core {
-        guest: Box::new(guest),
+        runtime: Box::new(runtime),
         front: Vec::new(),
         base,
         fps,
@@ -599,7 +634,7 @@ fn load_guest(path: PathBuf, save: &Path) -> bool {
         pcm: Vec::new(),
         pad: 0,
         shutdown_sent: false,
-        game: path,
+        game,
     });
     true
 }
@@ -608,8 +643,9 @@ fn unload() {
     let Some(mut core) = core().take() else {
         return;
     };
-    core.stop();
-    susanoo::frame_sink::set(None);
+    if core.stop() {
+        susanoo::frame_sink::set(None);
+    }
     // One game per process, but a failed load must not leave its data root
     // behind for the next caller's diagnostics.
     data_dir::clear();
@@ -760,10 +796,10 @@ pub extern "C" fn susanoo_libretro_fast(present_every: i32) -> i32 {
         let Some(core) = slot.as_mut() else {
             return -1;
         };
-        match core.guest.session.game().fast_forward(present_every) {
+        match core.runtime.fast(present_every) {
             Ok(()) => 0,
             Err(error) => {
-                log(log_level::WARN, &format!("WASM fast: {error:#}"));
+                log(log_level::WARN, &format!("fast: {error}"));
                 -2
             }
         }
@@ -818,14 +854,22 @@ pub extern "C" fn retro_run() {
             core.send_shutdown();
             return;
         };
-        // A diagnostic for the guest's own heap (the number its `__memory_size` reports): one line every ~15 seconds.
-        let frames = FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        if frames % 600 == 0 {
-            let bytes = core.guest.session.memory_bytes();
-            log(
-                2,
-                &format!("guest memory: {} MiB ({} bytes)", bytes / (1024 * 1024), bytes),
-            );
+        // A diagnostic for a runtime's own heap (the WASI guest's
+        // `__memory_size`): one line every ~15 seconds. The native runtime
+        // publishes none.
+        let bytes = core.runtime.memory_bytes();
+        if bytes > 0 {
+            let frames = FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+            if frames.is_multiple_of(600) {
+                log(
+                    2,
+                    &format!(
+                        "guest memory: {} MiB ({} bytes)",
+                        bytes / (1024 * 1024),
+                        bytes
+                    ),
+                );
+            }
         }
         // A picture that changed its size is announced before it is shown.
         if size != core.base {
@@ -842,10 +886,7 @@ pub extern "C" fn retro_run() {
 pub extern "C" fn retro_reset() {
     guarded((), "retro_reset", || {
         if let Some(core) = core().as_mut() {
-            core.guest.snapshot = None;
-            if let Err(error) = core.guest.session.game().reset() {
-                log(log_level::ERROR, &format!("WASM reset: {error:#}"));
-            }
+            core.runtime.reset();
         }
     });
 }
@@ -895,30 +936,27 @@ pub extern "C" fn retro_get_region() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_set_controller_port_device(_port: u32, _device: u32) {}
 
-/// Exact size of an available WASM snapshot, zero in the native build or
-/// when the guest is not at a saveable frame boundary. Cached until the guest
-/// steps again.
+/// Exact size of an available save state, zero in the native build (which has
+/// none) or when the guest is not at a saveable frame boundary. Cached until
+/// the guest steps again.
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_serialize_size() -> usize {
-    #[cfg(feature = "wasm-runtime")]
-    return guarded(0, "retro_serialize_size", || {
+    if !runtime::STATES {
+        return 0;
+    }
+    guarded(0, "retro_serialize_size", || {
         core()
             .as_mut()
             .and_then(Core::snapshot)
             .map_or(0, <[u8]>::len)
-    });
-    #[cfg(not(feature = "wasm-runtime"))]
-    0
+    })
 }
 
 /// Optional extension, not libretro: whether this core has a WASM runtime
 /// (the save-state tests ask before they run, instead of failing obscurely).
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_libretro_wasm_available() -> bool {
-    #[cfg(feature = "wasm-runtime")]
-    return wasm_runtime::available();
-    #[cfg(not(feature = "wasm-runtime"))]
-    false
+    runtime::wasm_available()
 }
 
 /// Optional extension, not libretro: the largest blob `retro_unserialize`
@@ -926,10 +964,7 @@ pub extern "C" fn susanoo_libretro_wasm_available() -> bool {
 /// native build, which has no states.
 #[unsafe(no_mangle)]
 pub extern "C" fn susanoo_libretro_state_load_limit() -> usize {
-    if core().as_ref().is_some() {
-        return state::MAX_BYTES;
-    }
-    0
+    runtime::state_load_limit(core().as_ref().is_some())
 }
 
 /// Writes the exact frame snapshot.
@@ -938,8 +973,10 @@ pub extern "C" fn susanoo_libretro_state_load_limit() -> usize {
 /// `data` is null, or a writable frontend buffer of `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
-    #[cfg(feature = "wasm-runtime")]
-    return guarded(false, "retro_serialize", || {
+    if !runtime::STATES {
+        return false;
+    }
+    guarded(false, "retro_serialize", || {
         let mut slot = core();
         let Some(snapshot) = slot.as_mut().and_then(Core::snapshot) else {
             return false;
@@ -950,34 +987,31 @@ pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool
         // SAFETY: the frontend's live buffer, disjoint from our own storage.
         unsafe { std::ptr::copy_nonoverlapping(snapshot.as_ptr(), data.cast::<u8>(), size) };
         true
-    });
-    #[cfg(not(feature = "wasm-runtime"))]
-    {
-        let _ = (data, size);
-        false
-    }
+    })
 }
 
 /// Restores a state into a fresh guest, without running the game's scripts
-/// from the beginning. A refused state leaves the running game untouched.
+/// from the beginning. A refused state leaves the running game untouched. The
+/// native runtime has no states, so it always refuses.
 ///
 /// # Safety
 /// `data` is null, or a readable frontend buffer of `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
-    #[cfg(feature = "wasm-runtime")]
-    return guarded(false, "retro_unserialize", || {
-        if data.is_null() || size == 0 || size > state::MAX_BYTES {
+    if !runtime::STATES {
+        return false;
+    }
+    guarded(false, "retro_unserialize", || {
+        if data.is_null() || size == 0 {
             return false;
         }
         let mut slot = core();
         let Some(core) = slot.as_mut().filter(|core| !core.shutdown_sent) else {
             return false;
         };
-        let guest = &mut *core.guest;
         // SAFETY: the frontend's read-only buffer, valid for this call.
         let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
-        match guest.restore(bytes) {
+        match core.runtime.restore(bytes) {
             Ok((owed, pad)) => {
                 core.audio_owed = owed;
                 core.pad = pad;
@@ -987,16 +1021,11 @@ pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> 
                 true
             }
             Err(error) => {
-                log(log_level::WARN, &format!("WASM load state: {error:#}"));
+                log(log_level::WARN, &format!("load state: {error}"));
                 false
             }
         }
-    });
-    #[cfg(not(feature = "wasm-runtime"))]
-    {
-        let _ = (data, size);
-        false
-    }
+    })
 }
 
 /// `retro_cheat_set`: no cheats. A later companion may use this as the game's
@@ -1106,37 +1135,6 @@ mod tests {
         );
         assert_eq!(game_dir(&dir.join("missing/Game.ini")), None);
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn the_engine_configuration_is_written_where_the_host_saves() {
-        let save =
-            std::env::temp_dir().join(format!("susanoo-libretro-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&save);
-        let path = host_config(&save).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(json["susanooDataPath"].as_str(), Some("/save"));
-        assert_eq!(json["enableReset"], serde_json::Value::Bool(true));
-        std::fs::remove_dir_all(&save).ok();
-    }
-
-    /// The picture conversion is the pixel format's contract: a frontend reads
-    /// `0x00RRGGBB` from the bytes.
-    #[test]
-    fn a_frame_is_xrgb8888() {
-        let rgba = [10u8, 20, 30, 255, 200, 100, 50, 0];
-        let words: Vec<u32> = rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|[r, g, b, _]| u32::from_le_bytes([*b, *g, *r, 0]))
-            .collect();
-        assert_eq!(
-            words,
-            vec![0x000A_141E, 0x00C8_6432],
-            "0x00RRGGBB from RGBA rows"
-        );
     }
 
     #[test]

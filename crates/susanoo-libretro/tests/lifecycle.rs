@@ -1,5 +1,8 @@
 //! The core's real callbacks and a real game: one `retro_run`, one frame.
 //!
+//! This is the native runtime's suite (the default build): the game runs in the
+//! engine and its CRuby 3.1 on the core's own thread.
+//!
 //! This builds a tiny RGSS1 game (a `Game.ini`, a `Data/Scripts.rxdata` made
 //! here, a short WAV to play) in a temporary folder, loads it through the same
 //! exported entry points a frontend calls, and runs it:
@@ -39,10 +42,11 @@ use susanoo_libretro::abi::{
 use susanoo_libretro::{
     retro_api_version, retro_deinit, retro_get_memory_data, retro_get_memory_size,
     retro_get_region, retro_get_system_av_info, retro_get_system_info, retro_init, retro_load_game,
-    retro_run, retro_serialize_size, retro_set_audio_sample, retro_set_audio_sample_batch,
-    retro_set_controller_port_device, retro_set_environment, retro_set_input_poll,
-    retro_set_input_state, retro_set_video_refresh, retro_unload_game, retro_unserialize,
-    susanoo_libretro_api_version, susanoo_libretro_set_data_dir,
+    retro_run, retro_serialize, retro_serialize_size, retro_set_audio_sample,
+    retro_set_audio_sample_batch, retro_set_controller_port_device, retro_set_environment,
+    retro_set_input_poll, retro_set_input_state, retro_set_video_refresh, retro_unload_game,
+    retro_unserialize, susanoo_libretro_api_version, susanoo_libretro_set_data_dir,
+    susanoo_libretro_state_load_limit, susanoo_libretro_wasm_available,
 };
 
 /* ---- what the frontend sees --------------------------------------------- */
@@ -167,6 +171,7 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
     assert_eq!(retro_api_version(), API_VERSION);
     assert_eq!(retro_get_region(), 0);
     assert_eq!(retro_serialize_size(), 0);
+    assert_eq!(susanoo_libretro_state_load_limit(), 0, "no game: no states");
     assert!(!unsafe { retro_unserialize(std::ptr::null(), 0) });
     assert!(unsafe { retro_get_memory_data(0) }.is_null());
     assert_eq!(retro_get_memory_size(0), 0);
@@ -210,6 +215,15 @@ fn a_game_runs_one_frame_per_run_and_stops_cleanly() {
         !unsafe { retro_load_game(&game_info) },
         "the Ruby VM is single use: a second game is refused"
     );
+    // The native runtime has no save states at all: the frontend must never
+    // take one, and a state blob is never accepted.
+    if !susanoo_libretro_wasm_available() {
+        assert_eq!(retro_serialize_size(), 0, "no states natively");
+        assert_eq!(susanoo_libretro_state_load_limit(), 0);
+        let mut blob = vec![0u8; 64];
+        assert!(!unsafe { retro_serialize(blob.as_mut_ptr().cast(), blob.len()) });
+        assert!(!unsafe { retro_unserialize(blob.as_ptr().cast(), blob.len()) });
+    }
     assert!(
         game.save.join("susanoo-libretro.json").is_file(),
         "the engine's host configuration lives in the frontend's save directory"

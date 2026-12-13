@@ -1,5 +1,12 @@
+#![cfg(feature = "wasm-runtime")]
 //! Real save states through the libretro ABI: the WASM core snapshots a
 //! running game and a second guest continues it in this same process.
+//!
+//! Save states are the WASM runtime's only: the native runtime's CRuby heap is
+//! not a memory image, and `retro_serialize_size` answers 0 there
+//! (`tests/lifecycle.rs` checks that). So this suite exists only in a
+//! `wasm-runtime` build, and it asks `susanoo_libretro_wasm_available` before
+//! it runs.
 //!
 //! The game paints a colour that changes every frame and records the frames it
 //! ran, so a restored game's next pictures can be compared with the pictures

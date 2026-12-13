@@ -150,11 +150,14 @@ fn an_app_preload_named_by_the_host_runs_before_the_games_scripts() {
         status, "preload=ran before the game",
         "the host's preload ran before the game's scripts"
     );
-    // The game still wrote nothing into its own folder.
+    // The game still wrote nothing into its own folder: the fixture's own four
+    // files, no more (`Data/keybindings.mkxp1` is the file a game copies *out*
+    // of its folder, the fixture's stand-in for Infinite Fusion's bindings).
     assert_eq!(game.files(), {
         let mut files = vec![
             std::path::PathBuf::from("Audio/BGM/tone.wav"),
             std::path::PathBuf::from("Data/Scripts.rxdata"),
+            std::path::PathBuf::from("Data/keybindings.mkxp1"),
             std::path::PathBuf::from("Game.ini"),
         ];
         files.sort();

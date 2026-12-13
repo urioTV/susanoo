@@ -40,8 +40,9 @@ fn wasm_bundle() {
             println!("cargo:rerun-if-changed={}", path.display());
             fs::copy(path, destination).expect("stage WASM bundle input");
         } else {
-            // Feature-only Clippy and tests (without runtime artifacts) still
-            // use the existing native engine until the cutover.
+            // Feature-only Clippy and tests (a `wasm-runtime` build without the
+            // artifacts) still compile: `available()` answers false and
+            // `retro_load_game` refuses the game.
             fs::write(destination, []).expect("empty optional WASM bundle");
         }
     }

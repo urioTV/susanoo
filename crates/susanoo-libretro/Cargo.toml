@@ -20,16 +20,23 @@ crate-type = ["cdylib", "rlib"]
 # `companion::enable_pokedaisy_preload`): a preload the host names is handed to
 # the engine instead of the launcher's own companion script, and the channel's
 # C ABI (`susanoo_companion_*`) is exported from this library too.
-default = ["pokedaisy-companion", "wasm-runtime"]
+default = ["pokedaisy-companion", "native-runtime"]
 pokedaisy-companion = []
-# The game runs as a WASI module (`crates/susanoo-guest`); without it the core
-# refuses every game. On by default: `build.rs` embeds the module and the Ruby
-# standard library named by SUSANOO_GUEST_AOT / SUSANOO_GUEST_STDLIB.
+# The default runtime: the engine and its CRuby 3.1 on the core's own thread
+# (`native_runtime.rs`). This is what a release of this core ships, and the one
+# PokeDaisy loads.
+native-runtime = []
+# The optional, unsupported runtime: the game runs as a WASI module
+# (`crates/susanoo-guest`), embedded by `build.rs` from SUSANOO_GUEST_AOT /
+# SUSANOO_GUEST_STDLIB. It is the only runtime with save states.
 #
 # The session itself — AOT deserialization, the standard library's extraction
 # and mounts, the engine settings, the game identity — is `susanoo-app`'s
 # `wasm-host` layer. This crate keeps the state envelope's zlib (`flate2`) and
 # SHA-256 (`sha2`).
+#
+# A build with both `native-runtime` and `wasm-runtime` selects this one (so
+# `--all-features` compiles); a build with neither refuses to compile.
 wasm-runtime = ["susanoo-app/wasm-host", "dep:flate2", "dep:sha2", "dep:wasmtime"]
 
 [dependencies]
