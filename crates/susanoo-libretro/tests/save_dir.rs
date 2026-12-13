@@ -15,8 +15,14 @@
 //!    games under it) **loads**: the game's saves and the engine's settings land
 //!    there, and the game's folder is left exactly as it was.
 //!
-//! A refused load never starts a runtime, so both attempts can happen in one
-//! process (each test runs in its own process under nextest anyway).
+//! 3. a **relative** answer is resolved against the frontend's working
+//!    directory before the engine changes into the game, so it can never end up
+//!    inside the game.
+//!
+//! A refused load never starts a runtime, so the first two attempts happen in
+//! one process; the relative one needs a runtime of its own (one game per
+//! process), so it is a second test. Each test runs in its own process under
+//! nextest anyway.
 //!
 //! Like the other suites it needs an offscreen GPU adapter:
 //!
@@ -201,6 +207,72 @@ fn a_save_directory_above_the_game_loads_and_one_inside_it_does_not() {
         "nothing was written into the game's folder"
     );
     retro_unload_game();
+    retro_unload_game();
+    retro_deinit();
+}
+
+/// A relative save directory is made absolute before the engine enters the game
+/// folder: the game's saves and the settings file land where the frontend's
+/// working directory pointed, never inside the game.
+#[test]
+#[ignore = "requires an offscreen GPU adapter (run it with --run-ignored all, see the module docs)"]
+fn a_relative_save_directory_is_resolved_before_the_engine_enters_the_game() {
+    let game = Game::build("save-relative", SCRIPT);
+    *SYSTEM_DIR.lock().unwrap() =
+        Some(CString::new(game.system.to_string_lossy().as_ref()).unwrap());
+    // The frontend's working directory is what a relative answer means.
+    std::env::set_current_dir(&game.root).unwrap();
+    answer(std::path::Path::new("save-relative"));
+
+    // SAFETY: the frontend's callbacks, installed before `retro_init`.
+    unsafe {
+        retro_set_environment(env);
+        retro_set_video_refresh(video as VideoRefresh);
+        retro_set_audio_sample(silence as AudioSample);
+        retro_set_audio_sample_batch(audio_batch as AudioSampleBatch);
+        retro_set_input_poll(poll as InputPoll);
+        retro_set_input_state(input_state as InputState);
+    }
+    retro_init();
+    let info = GameInfo {
+        path: game.ini.as_ptr(),
+        data: std::ptr::null(),
+        meta: std::ptr::null(),
+        size: 0,
+    };
+    let before = game.files();
+    // SAFETY: a live `retro_game_info` whose path lives in `game`.
+    assert!(
+        unsafe { retro_load_game(&info) },
+        "a relative save directory is resolved, not refused"
+    );
+    let mut runs = 0;
+    while runs < 200 && !SHUTDOWN.load(Ordering::SeqCst) {
+        retro_run();
+        runs += 1;
+    }
+    assert!(SHUTDOWN.load(Ordering::SeqCst), "the game ran and quit");
+
+    let resolved = game.root.join("save-relative");
+    assert!(
+        resolved.join("susanoo-libretro.json").is_file(),
+        "the engine's settings landed where the frontend's working directory pointed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(resolved.join("marker.txt")).ok(),
+        Some("ran".to_string()),
+        "the game's System.data_directory is that same directory"
+    );
+    assert!(
+        !game.game.join("save-relative").exists(),
+        "nothing was resolved into the game's folder"
+    );
+    assert_eq!(
+        game.files(),
+        before,
+        "nothing was written into the game's folder"
+    );
+
     retro_unload_game();
     retro_deinit();
 }
