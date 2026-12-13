@@ -28,13 +28,14 @@
 
 mod artifact;
 mod companion;
-mod config;
 mod gpu;
 mod session;
 mod state;
 
 pub use artifact::{Artifact, Stdlib};
-pub use config::EngineConfig;
+// The settings writer is shared with the native runtime of a libretro core, so
+// it lives outside this feature (`crate::engine_config`).
+pub use crate::engine_config::EngineConfig;
 // A standalone host's surface lifecycle: a host that steps the guest presents
 // from inside the frame and asks these two when the platform surface changed
 // (`engine_jni::wasm`).

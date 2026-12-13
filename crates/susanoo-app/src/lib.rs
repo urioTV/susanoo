@@ -28,6 +28,9 @@ pub mod csv_host;
 pub mod devices;
 pub mod encoding;
 pub mod engine;
+// The engine settings file (`--mkxpz-config=`): written by the native libretro
+// core before `startup_host::run`, and by the WASI host before a guest boots.
+pub mod engine_config;
 // The JNI half of this module is Android-only; the session's state machine and
 // its key tables are cross-platform so the desktop tests cover them. Nothing
 // else on the desktop drives a session, hence the allow.

@@ -1,5 +1,5 @@
-//! The engine settings file a WASI host writes for the guest, named by the
-//! engine's `--mkxpz-config=` argument.
+//! The engine settings file a host writes, named by the engine's
+//! `--mkxpz-config=` argument.
 //!
 //! The keys are the ones the engine reads (`susanoo-app`'s `config_host.rs`,
 //! upstream mkxp-z's option names). A field left `None` is not written at all,
@@ -7,7 +7,12 @@
 //! serve a libretro core (five keys) and an application (the player's
 //! settings) without changing either's file.
 //!
-//! The file's content is part of the save-state identity, so a host writes it
+//! It is not behind the `wasm-host` feature: the libretro core's **native**
+//! runtime writes the same file for `startup_host::run`, and the WASI host
+//! writes it for the guest. Only the `susanooDataPath` differs — the host's
+//! save directory natively, the guest's writable mount (`/save`) in WASI.
+//!
+//! The file's content is part of a save state's identity, so a host writes it
 //! before it boots a session, and a change to the options invalidates old
 //! states deliberately.
 

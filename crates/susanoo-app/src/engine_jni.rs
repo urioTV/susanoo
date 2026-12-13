@@ -537,6 +537,11 @@ fn start_session(id: i64, game_dir: PathBuf, title: String) -> i32 {
             return start::PREPARATION_FAILED;
         }
     };
+    // A build without the guest has no WASI backend to run: `choose` refused it
+    // above, and the thread body reads the flag only where the guest is
+    // compiled. Nothing else changes.
+    #[cfg(not(feature = "wasm-host"))]
+    let _ = wasm_backend;
     if ENGINE_RAN.swap(true, Ordering::SeqCst) {
         let message = "the engine already ran in this process; the shell restarts it".to_string();
         crate::host::log(&format!("engine: {message}"));
