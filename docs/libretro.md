@@ -154,7 +154,7 @@ The core asks the frontend for:
 | Command | Use |
 |---|---|
 | `GET_SYSTEM_DIRECTORY` | reported and logged; nothing is installed from it yet |
-| `GET_SAVE_DIRECTORY` | **required**: the game's `System.data_directory` and the game's own saves live here, never in the game's folder |
+| `GET_SAVE_DIRECTORY` | **required**: it must exist (the core makes it), and it may be neither the game's folder nor inside it; the game's `System.data_directory` and the game's own saves live here |
 | `SET_PIXEL_FORMAT` | software **XRGB8888** only; a frontend that refuses it fails the load |
 | `GET_LOG_INTERFACE` | diagnostics (a frontend may drop `INFO`; warns and errors always matter) |
 | `SET_GEOMETRY` | when the game changes its screen size (`Graphics.resize_screen`) |
@@ -218,6 +218,17 @@ The frontend's save directory owns everything the game writes:
   file system mount is what makes the assets load. Games that use
   `System.data_directory` (all the Essentials-based ones) are covered.
 
+The save directory is checked before the engine starts, and a relative one is
+resolved against the **frontend's** working directory first (the engine changes
+that directory to the game's folder, so an unresolved relative path would put
+the game's saves and the settings file inside the game):
+
+| The frontend's save directory | Native runtime | WASM runtime |
+|---|---|---|
+| the game's folder, or inside it | refused (a write into a game) | refused |
+| a **parent** of the game (e.g. the host's files root, with games under it) | **loaded**, with a warning: the engine's writes are pinned to the save directory and the data root, so the game stays untouched | refused: that directory is the guest's writable `/save` mount, so the guest could write the game's own files |
+| anywhere else (the ordinary `…/save` beside the game) | loaded | loaded |
+
 Save states are the guest's memory (see *Save states* above); the native runtime
 reports `retro_serialize_size` 0, so PokeDaisy's host never takes one and asks
 the game to save through the companion channel instead. The engine's own saves
@@ -242,8 +253,9 @@ uint32_t susanoo_libretro_api_version(void);          /* 2 */
 
 or, for a host that cannot resolve extra symbols,
 `SUSANOO_LIBRETRO_DATA_DIR=<absolute path>` (the C setter wins when both are
-set). The path must be absolute — a relative one is refused with a warning and
-the fallback below stands — and it **is** the data directory:
+set). The path must be absolute, in both ways in: a relative one is refused with
+a warning (`set` and `configured` enforce it) and the fallback below stands. It
+**is** the data directory:
 
 | What | Where |
 |---|---|
@@ -252,8 +264,11 @@ the fallback below stands — and it **is** the data directory:
 | the settings file | `<dir>/settings.json` |
 | run directories, when a host uses them | `<dir>/runs/...` |
 
-The directory is made at load if it is missing. With neither the setter nor the
-variable, the load uses `<save dir>/.susanoo` — the frontend's own directory, so
+The host names the directory once; it stays named for every game that process
+loads (a runtime that can boot again keeps it), and only a null
+`susanoo_libretro_set_data_dir` forgets it. The directory is made at load if it
+is missing. With neither the setter nor the variable, the load uses
+`<save dir>/.susanoo` — the frontend's own directory, so
 the engine's files are beside the game's saves and never beside the game. A
 directory *inside* the game's folder is refused with a warning even when the
 host named it, and the same fallback stands: nothing is written into a game.
@@ -330,12 +345,17 @@ parked in the sink until the frontend takes the picture, and a quit cannot reach
 a loop that never gets its frame back), then asks the game to quit (the same
 quit event the Android host sends), and **waits for the engine's thread to
 finish** (up to 20 seconds) before returning, so the library is never unloaded
-under a running Rust or Ruby frame. It is safe to call twice. If the thread does not stop — a script
-stuck in a loop that never reaches a frame — the core logs an error and leaves
-the thread alone instead of freeing anything under it; the process must end.
-(`startup_host` itself ends the process after ten seconds without the RGSS
-thread's acknowledgement; a core cannot prevent that, and a frontend that wants
-to survive it should run the core in its own process, as PokeDaisy does.)
+under a running Rust or Ruby frame. It is safe to call twice.
+
+The 20 seconds are a backstop for a thread stuck **outside** the engine's own
+quit handshake (in a driver call, say). A script stuck in a loop that never
+reaches a frame never gets that far: `startup_host` waits ten seconds for the
+RGSS thread's acknowledgement and then calls `std::process::abort()`
+(`crates/susanoo-app/src/startup_host.rs`), so the process ends with
+**SIGABRT** — a frontend's crash reporter will see an abort, not a clean
+`retro_unload_game`. A core cannot prevent that, and the "leave the thread
+running" branch above is not reached in that case. A frontend that must survive
+a stuck game runs the core in its own process, as PokeDaisy does.
 
 `retro_run` after the end answers nothing and repeats `SHUTDOWN` only once.
 
@@ -406,9 +426,13 @@ duplicate exports.
   (Vulkan first; the OpenGL ES fallback needs an EGL context a libretro core in
   the app's process may or may not be able to make). All the evidence in this
   repository is from the host; device validation belongs to the owner.
-- **MIDI is silent without a SoundFont.** The Android app ships a General MIDI
-  bank in its assets; the core has no asset channel, so `Audio` MIDI playback
-  is silent unless the environment provides `SUSANOO_SOUNDFONT`.
+- **MIDI plays from the bank baked into the library.** The engine embeds the
+  General MIDI bank at build time on Android (`include_bytes!` of
+  `SUSANOO_SOUNDFONT`, which the Nix devshell sets and
+  `android/compose/build-apk.sh` packs for the APK), so an Android core's
+  `Audio` MIDI works with nothing beside it — the variable is a **build-time**
+  input, not a runtime one. A desktop build reads the bank from the path
+  `SUSANOO_SOUNDFONT` names at run time (the devshell sets it too).
 - **No cheats, memory maps, rewind, or hardware rendering.** Save states exist
   only in the optional WASM build: the guest's linear memory, the native bitmaps and the
   composed frame, refused while a non-preopened file is open and bound to a

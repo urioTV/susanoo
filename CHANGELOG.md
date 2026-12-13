@@ -28,6 +28,23 @@ anything.
 - The default GeneralUser GS SoundFont is embedded in the Android engine, so
   hosts also get MIDI playback without packaging a separate asset.
 
+### Fixed
+
+- The libretro core's save directory follows the runtime's real rules: a save
+  directory that is the game's folder or inside it is refused in both runtimes,
+  and one that is a *parent* of the game is refused only in the WASM runtime,
+  where it is the guest's writable mount — the native runtime loads it with a
+  warning (its writes are pinned to the save directory and the data root). A
+  relative save directory is resolved against the frontend's working directory
+  before the engine changes into the game, and a relative
+  `SUSANOO_LIBRETRO_DATA_DIR` is refused with a warning as documented.
+- A libretro boot that fails takes its frame sink, gate and engine data root
+  with it (a left-over sink made the next start-up open an offscreen device),
+  and `retro_unload_game` no longer releases the engine's data root while a
+  thread that could not be stopped is still alive. The directory a frontend
+  names with `susanoo_libretro_set_data_dir` survives an unload, so a second
+  game in a `wasm-runtime` process keeps it.
+
 ## [0.1.1]
 
 ### Added
