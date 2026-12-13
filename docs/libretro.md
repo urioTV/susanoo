@@ -449,8 +449,9 @@ nix develop .#rust --option builders '' -c \
 # The optional WASM build: it still compiles and its save-state test still runs
 # (with the guest bundle built first, `crates/susanoo-guest/build-artifacts.sh`).
 nix develop .#rust --option builders '' -c bash -c '
-  export SUSANOO_GUEST_AOT=target/wasm-guest/out/aot/x86_64-unknown-linux-gnu/susanoo.cwasm
-  export SUSANOO_GUEST_STDLIB=target/wasm-guest/out/stdlib.tar.gz
+  # the paths are absolute: build.rs resolves them against the crate's directory
+  export SUSANOO_GUEST_AOT=$PWD/target/wasm-guest/out/aot/x86_64-unknown-linux-gnu/susanoo.cwasm
+  export SUSANOO_GUEST_STDLIB=$PWD/target/wasm-guest/out/stdlib.tar.gz
   cargo nextest run -p susanoo-libretro --no-default-features \
     --features pokedaisy-companion,wasm-runtime --run-ignored all'
 
@@ -458,8 +459,8 @@ nix develop .#rust --option builders '' -c bash -c '
 nix develop .#default --option builders '' -c ./crates/susanoo-libretro/build-android.sh
 
 # The optional guest artifact (no native CRuby, the module embedded):
-RUNTIME=wasm ABIS=x86_64 nix develop .#default --option builders '' -c \
-  ./crates/susanoo-libretro/build-android.sh
+nix develop .#default --option builders '' -c bash -c \
+  'RUNTIME=wasm ABIS=x86_64 ./crates/susanoo-libretro/build-android.sh'
 ```
 
 `tests/lifecycle.rs` builds a tiny RGSS1 game (a `Game.ini`, a
