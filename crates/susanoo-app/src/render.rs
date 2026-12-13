@@ -498,6 +498,7 @@ static GUEST_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// Marks the renderer as a WASI guest's host. `wasm_host::gpu::link` does this
 /// when a host installs the guest's GPU imports, which is where the renderer is
 /// taken over; the native engine's Android path never sets it.
+#[cfg(feature = "wasm-host")]
 pub(crate) fn mark_guest_host() {
     GUEST_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
 }

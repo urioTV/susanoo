@@ -234,6 +234,11 @@ fn attach_finished() {
 /// the probe still comes first. A driver that takes longer than the bound is
 /// let go: the run starts, the renderer opens its own device, and the surface
 /// is attached when it finishes (or retried under its generation).
+///
+/// Read by the native engine's thread (a development build, or any desktop
+/// build) and by the guest's host; a release Android build without the guest
+/// has neither caller, and this keeps it out.
+#[cfg(any(not(target_os = "android"), debug_assertions, feature = "wasm-host"))]
 fn wait_for_attach(limit: std::time::Duration) {
     let (count, ready) = &*ATTACHING;
     let mut count = count.lock().unwrap_or_else(|poison| poison.into_inner());
