@@ -35,6 +35,7 @@ class Scene_Map
     begin
       boot
       check_assets
+      soak(soak_count) if soak_count.positive?
       auto_phase
       from = @x
       check("input_move", wait_for(STEP_FRAMES) { (@x - from).abs >= 40 }, "x=#{@x} from=#{from}")
@@ -206,6 +207,33 @@ class Scene_Map
     $Trainer.money += 100
     System.puts("PKFIX: BATTLE end result=#{result.inspect} money=#{$Trainer.money}")
     !result.nil?
+  end
+
+  # A battle soak, off unless the save folder holds `soak`: that many battles in a row, each through the battle's own
+  # menus (the scene takes the companion's picks or the keys), with frames between them so the engine keeps presenting and
+  # the host keeps reading snapshots. One marker pair per battle, so a run's battles are counted from the game's own log
+  # rather than from the presses a host sent. The file holds the count (100 when it is empty).
+  def soak_count
+    file = File.join(File.dirname(save_path), "soak")
+    return 0 unless File.file?(file)
+    n = File.open(file, "rb") { |f| f.read }.to_s.strip.to_i
+    n.positive? ? n : 100
+  rescue Exception
+    0
+  end
+
+  def soak(count)
+    System.puts("PKFIX: SOAK begin n=#{count} graphics=#{Graphics.frame_count}")
+    count.times do |i|
+      System.puts("PKFIX: SOAK start i=#{i + 1} graphics=#{Graphics.frame_count}")
+      battle
+      System.puts("PKFIX: SOAK end i=#{i + 1} graphics=#{Graphics.frame_count}")
+      4.times { frame! }
+    end
+    System.puts("PKFIX: SOAK done n=#{count} graphics=#{Graphics.frame_count}")
+  rescue Exception => e
+    System.puts("PKFIX: SOAK crash #{e.class}: #{e.message}")
+    raise
   end
 
   def save_path

@@ -59,6 +59,11 @@ Title on the card: **PokeDaisy Fixture** (`Game.ini`, RGSS104E, `Scripts=Data\Sc
   same `System.data_directory/pkfix/save.rxdata`), returns `true`, and logs `PKFIX: SAVE request ok bytes=<n>`. The
   preload refuses a request off the field with -1 NOT_NOW before the routine is reached (the menu and the battle are not
   free), so only a request on the field writes the file.
+- **Battle soak (opt-in)**: with a file `soak` in the game's save folder (`System.data_directory/pkfix/soak`, holding the
+  count, an empty one meaning 100) the scene runs that many battles in a row at boot, before its scripted checks, and logs
+  one `PKFIX: SOAK start i=…` / `BATTLE …` / `PKFIX: SOAK end i=…` pair per battle plus `PKFIX: SOAK done n=…`. That is how a
+  long battle run is counted from the game's own log instead of from the presses a host sent (a device run of 100 took
+  about seven minutes with a press every 1.6 s). Without the file nothing changes: the checks below run as they always did.
 - **Field actions from the companion**: the game has the routines a companion HEAL, PC, FLY, FLASH, REPEL, BIKE and ROD
   request calls (`scripts/field_actions.rb`), so every *positive* path can be seen, which a real early game cannot show
   (it refuses: no move, no item, no map flag). The state they need is in the fixture's own data: Pip is hurt (30 of 52,
