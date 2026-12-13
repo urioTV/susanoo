@@ -134,6 +134,10 @@ impl Session {
     }
 
     /// The identity a state of this session carries.
+    pub fn memory_bytes(&self) -> usize {
+        self.game.memory_bytes()
+    }
+
     pub fn identity(&self) -> &[u8; 32] {
         &self.identity
     }

@@ -139,6 +139,12 @@ pub struct Game {
 }
 
 impl Game {
+    /// The guest's linear memory, in bytes: the number the guest's own `__memory_size` reports. Diagnostic only (the
+    /// core logs it beside the pace when `debug.susanoo.pace` is on).
+    pub fn memory_bytes(&self) -> usize {
+        self.memory.data_size(&self.store)
+    }
+
     /// Instantiates a compiled guest and boots its engine (not the game
     /// scripts, which start on the first step).
     pub fn boot(

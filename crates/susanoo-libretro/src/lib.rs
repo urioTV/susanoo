@@ -188,6 +188,8 @@ struct Core {
 
 /// The one core of this process: the Ruby VM is single use.
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
+/// Frames the core has produced, for the periodic memory line.
+static FRAME_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn core() -> MutexGuard<'static, Option<Core>> {
     CORE.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -816,6 +818,15 @@ pub extern "C" fn retro_run() {
             core.send_shutdown();
             return;
         };
+        // A diagnostic for the guest's own heap (the number its `__memory_size` reports): one line every ~15 seconds.
+        let frames = FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        if frames % 600 == 0 {
+            let bytes = core.guest.session.memory_bytes();
+            log(
+                2,
+                &format!("guest memory: {} MiB ({} bytes)", bytes / (1024 * 1024), bytes),
+            );
+        }
         // A picture that changed its size is announced before it is shown.
         if size != core.base {
             core.base = size;
