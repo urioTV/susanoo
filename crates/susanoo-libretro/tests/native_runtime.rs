@@ -1,4 +1,9 @@
-//! The runtime's own controls, through the exported entry points: the
+// The native runtime's own controls, and only a build that runs it: with both
+// features on (`--all-features`) the core selects the WASM runtime, and this
+// suite says nothing about it.
+#![cfg(all(feature = "native-runtime", not(feature = "wasm-runtime")))]
+
+//! The native runtime's own controls, through the exported entry points: the
 //! host-driven fast-forward, the sound top-up, the game's reset, and an unload
 //! that joins and can be repeated.
 //!
@@ -43,7 +48,7 @@ use susanoo_libretro::{
     retro_deinit, retro_init, retro_load_game, retro_reset, retro_run, retro_set_audio_sample,
     retro_set_audio_sample_batch, retro_set_environment, retro_set_input_poll,
     retro_set_input_state, retro_set_video_refresh, retro_unload_game, susanoo_libretro_audio_more,
-    susanoo_libretro_fast, susanoo_libretro_set_data_dir, susanoo_libretro_wasm_available,
+    susanoo_libretro_fast, susanoo_libretro_set_data_dir,
 };
 
 /// The game: a filled screen, one frame per `Graphics.update`, and the number of
@@ -322,14 +327,12 @@ fn unload_joins_the_engine_and_is_repeatable() {
         meta: std::ptr::null(),
         size: 0,
     };
-    if !susanoo_libretro_wasm_available() {
-        // The native runtime: CRuby's cleanup is final, so nothing may start a
-        // second VM in this process.
-        // SAFETY: the same live game info the load used.
-        assert!(
-            !unsafe { retro_load_game(&info) },
-            "the native runtime refuses a second game in one process"
-        );
-    }
+    // The native runtime: CRuby's cleanup is final, so nothing may start a
+    // second VM in this process.
+    // SAFETY: the same live game info the load used.
+    assert!(
+        !unsafe { retro_load_game(&info) },
+        "the native runtime refuses a second game in one process"
+    );
     retro_deinit();
 }
