@@ -31,6 +31,10 @@ scripts = [
   [3, "PokeDaisy fixture: the companion's battle picks", File.join(scripts_dir, "battle_picks.rb")],
   [4, "PokeDaisy fixture: scene", main_path],
 ].map { |id, name, path| [id, name, Zlib::Deflate.deflate(File.binread(path), 9)] }
+if ENV["FONT_COLOR_GC"] == "1"
+  probe = File.binread(File.join(__dir__, "font_color_gc.rb"))
+  scripts.insert(-2, [5, "PokeDaisy fixture: font color ownership", Zlib::Deflate.deflate(probe, 9)])
+end
 write(out, "Data/Scripts.rxdata", Marshal.dump(scripts))
 
 # ---- PNG (8-bit RGBA, filter 0) -------------------------------------------------------------------------------------

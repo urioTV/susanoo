@@ -710,18 +710,13 @@ fn get_color(ruby: &Ruby, this: Value, ivar: &str) -> Result<Value, Error> {
 
 /// `Font#color=`: the count, then the object, then the Color the argument
 /// holds (`getPrivateDataCheck<Color>`).
-fn set_color(
-    ruby: &Ruby,
-    this: Value,
-    argv: &[Value],
-    ivar: &str,
-    out_color: bool,
-) -> Result<Value, Error> {
+fn set_color(ruby: &Ruby, this: Value, argv: &[Value], out_color: bool) -> Result<Value, Error> {
     check_argc(ruby, argv.len(), 1)?;
     let font = font_of(ruby, this)?;
     let color = binding::checked_object(ruby, argv[0], Kind::Color)?;
+    // DEF_PROP_OBJ_VAL copies channels, not the Ruby reference. The ivar
+    // owns the allocation the font still uses; replacing it lets GC free it.
     registry().set_color(font.id(), out_color, color);
-    ivar_set(ruby, this, ivar, argv[0])?;
     Ok(argv[0])
 }
 
@@ -729,13 +724,13 @@ fn get_own_color(ruby: &Ruby, this: Value, _argv: &[Value]) -> Result<Value, Err
     get_color(ruby, this, "color")
 }
 fn set_own_color(ruby: &Ruby, this: Value, argv: &[Value]) -> Result<Value, Error> {
-    set_color(ruby, this, argv, "color", false)
+    set_color(ruby, this, argv, false)
 }
 fn get_own_out_color(ruby: &Ruby, this: Value, _argv: &[Value]) -> Result<Value, Error> {
     get_color(ruby, this, "out_color")
 }
 fn set_own_out_color(ruby: &Ruby, this: Value, argv: &[Value]) -> Result<Value, Error> {
-    set_color(ruby, this, argv, "out_color", true)
+    set_color(ruby, this, argv, true)
 }
 
 /// `Font.exist?(name)`: one argument. Only a String names a family, and a

@@ -24,6 +24,7 @@ Mossling, Tonic...).
 
 ```sh
 tests/pokedaisy/make.sh                 # /tmp/pokedaisy-fixture/PokeDaisyFixture and .zip
+FONT_COLOR_GC=1 tests/pokedaisy/make.sh # also check font color ownership before the scene starts
 tests/pokedaisy/verify.sh               # build + host checks, logs in /tmp/pokedaisy-fixture/verify
 ```
 

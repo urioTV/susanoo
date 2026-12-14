@@ -1270,8 +1270,8 @@ fn the_classes_behave_as_the_cpp_did() {
     assert_eq!(reinitialised, "[\"Times\", 12]");
 
     /* The colors are the host's objects and each font has its own: #color is a
-     * Color object, `color=` sets the ivar to its argument (the C++ quirk — the
-     * Font's own colour took the values, the ivar is the object passed), a
+     * Color object, `color=` copies the argument's channels but keeps the
+     * original ivar (`DEF_PROP_OBJ_VAL`), whose allocation the font reads, a
      * duplicate wraps its own clone, and the class-level colour is another
      * object again. */
     let colors: String = ruby
@@ -1282,7 +1282,14 @@ fn the_classes_behave_as_the_cpp_did() {
               f.color.equal?(g.color), Font.default_color.equal?(c)].inspect",
         )
         .expect("colors");
-    assert_eq!(colors, "[true, false, false, false]");
+    assert_eq!(colors, "[true, true, false, false]");
+    let retained: String = ruby
+        .eval(
+            "f = Font.new; original = f.color; f.color = Color.new(7, 8, 9, 10); \
+             replacement = f.color; GC.start; [original.equal?(f.color), original.equal?(replacement), replacement.red].inspect",
+        )
+        .expect("retained color wrapper");
+    assert_eq!(retained, "[true, true, 0.0]");
 
     // No names means the class's default_name, which is an ivar the C++
     // initialisation sets.
