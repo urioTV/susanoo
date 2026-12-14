@@ -211,7 +211,7 @@ The frontend's save directory owns everything the game writes:
 - the engine's host configuration the core needs (`susanooDataPath`, vsync off,
   the frame clock off, F12 reset on) is written once per load to
   `<save dir>/susanoo-libretro.json` and passed as `--mkxpz-config=`;
-- nothing is written into the game's folder. A game that opens a save by a
+- by default the host's save directory is outside the game's folder. A game that opens a save by a
   *relative* path (`File.open("Save1.rxdata", "wb")`, the stock RPG Maker XP
   save screen) still writes into the game's folder, exactly as it does in
   Susanoo's Android app: the engine's working directory is the game's, and its
@@ -225,7 +225,8 @@ the game's saves and the settings file inside the game):
 
 | The frontend's save directory | Native runtime | WASM runtime |
 |---|---|---|
-| the game's folder, or inside it | refused (a write into a game) | refused |
+| exactly `<game>/susanoo/saves` | loaded as an explicit portable save location | refused |
+| the game's folder or any other directory inside it | refused | refused |
 | a **parent** of the game (e.g. the host's files root, with games under it) | **loaded**, with a warning: the engine's writes are pinned to the save directory and the data root, so the game stays untouched | refused: that directory is the guest's writable `/save` mount, so the guest could write the game's own files |
 | anywhere else (the ordinary `…/save` beside the game) | loaded | loaded |
 

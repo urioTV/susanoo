@@ -433,6 +433,16 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// A game's own save home: the folder a player keeps its saves in, inside the game's folder, so they travel with the game.
+/// The frontend names `<game>/susanoo/saves` and the native runtime accepts it (nothing else inside a game).
+pub const IN_GAME_HOME: &str = "susanoo/saves";
+
+/// Whether [save] is exactly the game's own [`IN_GAME_HOME`]: allowed in the native runtime, refused where the save directory
+/// is a writable mount in the guest (the WASM runtime), which would hand the game's files to the guest.
+fn is_in_game_home(game: &Path, save: &Path) -> bool {
+    !runtime::SAVE_IS_A_MOUNT && save == game.join(IN_GAME_HOME)
+}
+
 /// Whether the frontend's save directory may be used for this game.
 ///
 /// Two different rules, for two different reasons:
@@ -440,12 +450,16 @@ fn game_dir(path: &Path) -> Option<PathBuf> {
 /// - the save directory is where the core writes the engine's settings
 ///   (`susanoo-libretro.json`) and where the game's own saves go
 ///   (`susanooDataPath`), so it may be neither the game's folder nor anything
-///   inside it — that is a plain write into a game, in both runtimes;
+///   inside it — that is a plain write into a game, in both runtimes — with one
+///   exception: the game's own [`IN_GAME_HOME`] (`susanoo/saves`), where a
+///   player keeps a game's saves with it, is allowed in the native runtime;
 /// - a save directory that is a *parent* of the game is harmless in the native
 ///   runtime: the engine's writes are pinned to it and to the data root, and
 ///   nothing else is mounted, so it gets a warning. In the WASM runtime that
 ///   directory **is** the guest's writable `/save` mount, so a parent of the
 ///   game would let the guest write the game's own files: there it is refused.
+///   For the same reason the in-game home is refused there: its mount is a
+///   writable path inside the game.
 ///
 /// `Ok(Some(warning))` is a load that goes on; `Err(reason)` is a refusal. Both
 /// paths must exist (the caller makes the save directory first).
@@ -457,7 +471,7 @@ fn check_save_directory(game: &Path, save: &Path) -> Result<Option<String>, Stri
             game.display()
         ));
     };
-    if save.starts_with(&game) {
+    if save.starts_with(&game) && !is_in_game_home(&game, &save) {
         return Err(format!(
             "the save directory {} is the game's folder or inside it",
             save.display()
@@ -1200,10 +1214,11 @@ mod tests {
     }
 
     /// The save directory is where the core writes the engine's settings and
-    /// the game's own saves: it may be neither the game's folder nor inside it.
-    /// Both runtimes refuse that (a plain write into a game).
+    /// the game's own saves: it may be neither the game's folder nor inside it,
+    /// except the game's own `susanoo/saves` (where a player keeps a game's saves
+    /// with it) in the native runtime.
     #[test]
-    fn a_save_directory_inside_the_game_is_refused() {
+    fn a_save_directory_inside_the_game_is_refused_except_the_games_own_home() {
         let root =
             std::env::temp_dir().join(format!("susanoo-libretro-saves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1221,6 +1236,24 @@ mod tests {
                 "{reason}"
             );
         }
+        // The game's own save home is the one folder inside a game that is allowed - natively, where it is the game's
+        // saves and its config and nothing else; never in the WASM runtime, whose save directory is a writable mount.
+        let home = game.join(IN_GAME_HOME);
+        std::fs::create_dir_all(&home).unwrap();
+        let outcome = check_save_directory(&game, &home);
+        if runtime::SAVE_IS_A_MOUNT {
+            assert!(
+                outcome
+                    .expect_err("a writable mount inside the game is refused")
+                    .contains("is the game's folder or inside it")
+            );
+        } else {
+            assert_eq!(outcome, Ok(None), "the game's own save home loads");
+        }
+        // A folder beside it is still inside the game, and still refused.
+        let neighbour = game.join("susanoo/other");
+        std::fs::create_dir_all(&neighbour).unwrap();
+        assert!(check_save_directory(&game, &neighbour).is_err());
         // A sibling is the ordinary case: the game's saves go there.
         let sibling = root.join("save");
         std::fs::create_dir_all(&sibling).unwrap();
