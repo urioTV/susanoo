@@ -7,9 +7,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
-  outputs = {nixpkgs, rust-overlay, ...}: let
+  outputs = {
+    nixpkgs,
+    rust-overlay,
+    ...
+  }: let
     system = "x86_64-linux";
-    pkgs = import nixpkgs {inherit system; overlays = [rust-overlay.overlays.default];};
+    pkgs = import nixpkgs {
+      inherit system;
+      overlays = [rust-overlay.overlays.default];
+    };
     rust = pkgs.rust-bin.fromRustupToolchain {
       channel = "1.99.1";
       components = ["rustfmt" "clippy"];
