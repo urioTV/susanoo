@@ -53,7 +53,9 @@ fetch() {
   mkdir -p "$GUEST_ROOT/download"
   if [ ! -f "$GUEST_ROOT/download/$file" ]; then
     say "fetching $file"
-    curl -fsSL -o "$GUEST_ROOT/download/$file.part" "$url"
+    # Retries: a transient upstream error during a release build must not fail it.
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 \
+      -o "$GUEST_ROOT/download/$file.part" "$url"
     mv "$GUEST_ROOT/download/$file.part" "$GUEST_ROOT/download/$file"
   fi
   echo "$sha256  $GUEST_ROOT/download/$file" | sha256sum -c --status -
@@ -82,7 +84,7 @@ prepare() {
     cp "$GUEST_ROOT/ruby-3.4.1/vm.c" "$GUEST_ROOT/ruby-3.4.1/vm.c.upstream"
   fi
   if [ ! -f "$GUEST_ROOT/zlib-1.3.2/zlib.h" ]; then
-    fetch "https://zlib.net/fossils/$ZLIB_SOURCE" "$ZLIB_SOURCE" "$ZLIB_SOURCE_SHA256"
+    fetch "https://github.com/madler/zlib/releases/download/v1.3.2/$ZLIB_SOURCE" "$ZLIB_SOURCE" "$ZLIB_SOURCE_SHA256"
     tar xzf "$GUEST_ROOT/download/$ZLIB_SOURCE" -C "$GUEST_ROOT"
   fi
 }

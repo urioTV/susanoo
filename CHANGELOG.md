@@ -17,6 +17,12 @@ anything.
   libraries for crash logs). Hosts such as PokeDaisy no longer have to build the
   core themselves to consume a Susanoo release.
 
+### Fixed
+
+- The WASI guest downloads pinned by the standalone APK's build retry transient
+  network failures, and the zlib source comes from its GitHub release instead of
+  zlib.net — a single failed download had failed the release build.
+
 ## [0.2.0]
 
 ### Added
