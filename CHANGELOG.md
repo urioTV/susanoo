@@ -5,6 +5,18 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0 a minor version may break
 anything.
 
+## [0.2.1]
+
+### Added
+
+- Release builds also build the Android **libretro core** for both ABIs
+  (arm64-v8a, x86_64; native runtime, CRuby linked statically) and attach it to
+  the release: `susanoo-libretro-<version>-android.zip` (the libraries,
+  `include/susanoo_companion.h`, `LICENSE`, `NOTICE` and `libretro/PACKAGE.md`
+  as the README) and `susanoo-libretro-<version>-symbols.zip` (unstripped
+  libraries for crash logs). Hosts such as PokeDaisy no longer have to build the
+  core themselves to consume a Susanoo release.
+
 ## [0.2.0]
 
 ### Added
@@ -139,6 +151,7 @@ repository; that history is not published (see `docs/history.md`).
 - Android only; there is no desktop application.
 - See *Status* in `README.md`.
 
+[0.2.1]: https://github.com/urioTV/susanoo/releases/tag/v0.2.1
 [0.2.0]: https://github.com/urioTV/susanoo/releases/tag/v0.2.0
 [0.1.1]: https://github.com/urioTV/susanoo/releases/tag/v0.1.1
 [0.1.0]: https://github.com/urioTV/susanoo/releases/tag/v0.1.0

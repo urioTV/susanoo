@@ -11,7 +11,7 @@ handhelds.
 [![CI](https://github.com/urioTV/susanoo/actions/workflows/ci.yml/badge.svg)](https://github.com/urioTV/susanoo/actions/workflows/ci.yml)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platform: Android 9+](https://img.shields.io/badge/platform-Android%209%2B-3ddc84.svg)
-![Status: 0.2.0, pre-release](https://img.shields.io/badge/status-0.2.0%20pre--release-orange.svg)
+![Status: 0.2.1, pre-release](https://img.shields.io/badge/status-0.2.1%20pre--release-orange.svg)
 
 <img src="docs/screenshots/library.png" alt="The library: a shelf of game cases with the focused game's cover blurred behind it" width="820">
 
@@ -140,6 +140,7 @@ was checked against the code, logs and test runs on real hardware.
 | [docs/gamepad.md](docs/gamepad.md) · [docs/shortcuts.md](docs/shortcuts.md) | the on-screen pad and per-game shortcuts |
 | [docs/milestones.md](docs/milestones.md) | what was verified, and when |
 | [engine/PACKAGE.md](engine/PACKAGE.md) | the engine on its own (attached to every release), for apps that embed it |
+| [libretro/PACKAGE.md](libretro/PACKAGE.md) | the libretro core (attached to every release), for RPG Maker hosts such as PokeDaisy |
 | [docs/history.md](docs/history.md) | how the project got here |
 
 ## Contributing

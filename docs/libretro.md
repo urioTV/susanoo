@@ -122,7 +122,9 @@ RUNTIME=wasm ABIS=x86_64 ./crates/susanoo-libretro/build-android.sh
 ```
 
 `ABIS=x86_64` builds one ABI; `API` (default 28) and `PROFILE` (default
-`release`) are the same knobs as `android/compose/build-apk.sh`. Ruby for the
+`release`) are the same knobs as `android/compose/build-apk.sh`. `SYMBOLS_DIR=<dir>`
+keeps an unstripped copy per ABI under `<dir>/<abi>/` before the packaged core is
+stripped (`PROFILE=debug` never strips). Ruby for the
 target ABI, `runtime/ruby-android/install/<abi>`, is needed to compile
 `susanoo-ruby` for the target in both modes; `RUNTIME=native` also links it in,
 and the script fails a native artifact that does not carry the native CRuby
@@ -133,6 +135,12 @@ ABI and the core's own extensions exported by name; system libraries only in
 `DT_NEEDED` (no `libruby.so`, no `libc++_shared.so`); the expected SONAME. The
 rb-sys invalidation (a rebuilt `libruby-static.a`) and the target `rbconfig`
 wrapper are the same in both modes.
+
+Release builds attach the core for host applications as
+`susanoo-libretro-<version>-android.zip` (both ABIs, `include/susanoo_companion.h`,
+`LICENSE`, `NOTICE` and `libretro/PACKAGE.md` rendered to `README.md`), with the
+unstripped libraries in `susanoo-libretro-<version>-symbols.zip`. The Android
+release workflow builds them beside the APK.
 
 Installing into PokeDaisy is PokeDaisy's build step, not this repository's: the
 app loads the library from **its own** native library folder, so the file goes

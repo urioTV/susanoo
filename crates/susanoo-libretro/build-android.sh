@@ -22,6 +22,9 @@
 #   RUNTIME         native (default) or wasm; see below
 #   CARGO_TARGET_DIR  default android/out/target
 #   OUT             default android/out/libretro
+#   SYMBOLS_DIR     keep a copy of every core before stripping, as
+#                   SYMBOLS_DIR/<abi>/libsusanoo_libretro.so (the release profile
+#                   strips its symbols and line tables; the copy keeps both)
 #   WASM_RUNTIME    deprecated: 1 means RUNTIME=wasm
 #
 # RUNTIME=native builds the supported core: the native engine with its CRuby
@@ -116,6 +119,11 @@ VRETRO="$VRETRO susanoo_companion_request susanoo_companion_request_result"
 
 profile_flag=()
 [ "$PROFILE" = release ] && profile_flag=(--release)
+# With SYMBOLS_DIR the core keeps its symbols and line tables (the release
+# profile strips them); the copy packed for hosts is stripped below either way.
+if [ -n "${SYMBOLS_DIR:-}" ]; then
+  export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+fi
 
 # The WASI guest's bundle, once for every ABI, when that runtime was asked for.
 declare -A GUEST_AOT=() GUEST_STDLIB=()
@@ -239,6 +247,10 @@ PY
     "$abi" "$(du -h "$dest/libsusanoo_libretro.so" | cut -f1)" \
     "$count" "${soname:-none}"
 
+  if [ -n "${SYMBOLS_DIR:-}" ]; then
+    mkdir -p "$SYMBOLS_DIR/$abi"
+    cp "$dest/libsusanoo_libretro.so" "$SYMBOLS_DIR/$abi/"
+  fi
   if [ "$STRIP" != 0 ]; then
     chmod u+w "$dest/libsusanoo_libretro.so"
     "$STRIPPER" --strip-unneeded "$dest/libsusanoo_libretro.so"

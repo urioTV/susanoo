@@ -14,8 +14,11 @@ name: APK
 #
 # Both ABIs (arm64-v8a for devices, x86_64 for emulators and Chromebooks) are
 # packed into one APK. Beside it go the engine on its own
-# (susanoo-engine-<version>-android.zip, see engine/PACKAGE.md) and its
-# unstripped libraries (susanoo-engine-<version>-symbols.zip).
+# (susanoo-engine-<version>-android.zip, see engine/PACKAGE.md), its unstripped
+# libraries (susanoo-engine-<version>-symbols.zip), and on a release the libretro
+# core for host apps (susanoo-libretro-<version>-android.zip, see
+# libretro/PACKAGE.md) with its unstripped libraries
+# (susanoo-libretro-<version>-symbols.zip).
 
 on:
   push:
@@ -144,6 +147,11 @@ jobs:
           if [[ "$SIGNING" == release ]]; then
             # The engine on its own, for apps that embed it (engine/PACKAGE.md).
             ./android/package-engine.sh "$version" "$SYMBOLS_DIR" dist
+            # The libretro core for host apps such as PokeDaisy (libretro/PACKAGE.md):
+            # the release build strips in place; SYMBOLS_DIR keeps its unstripped copy.
+            nix develop .#default -c env ABIS="arm64-v8a x86_64" RUNTIME=native PROFILE=release \
+              SYMBOLS_DIR="$RUNNER_TEMP/libretro-symbols" ./crates/susanoo-libretro/build-android.sh
+            ./android/package-libretro.sh "$version" "$RUNNER_TEMP/libretro-symbols" dist
           fi
           (cd dist && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
 
@@ -197,6 +205,14 @@ jobs:
             echo "engine for both ABIs (one library per ABI with built-in Ruby and SoundFont), the"
             echo "Kotlin JNI bridge and integration notes. For crash logs, use the unstripped libraries"
             echo "in \`susanoo-engine-$VERSION-symbols.zip\`. Not a stable API before 1.0."
+            echo
+            echo "### The libretro core"
+            echo
+            echo "For RPG Maker hosts such as PokeDaisy: \`susanoo-libretro-$VERSION-android.zip\` holds"
+            echo "\`libsusanoo_libretro.so\` for both ABIs (the native engine with CRuby 3.1 linked"
+            echo "statically, no separate Ruby library needed), the companion channel header"
+            echo "\`include/susanoo_companion.h\` and integration notes. Unstripped libraries for"
+            echo "crash logs are in \`susanoo-libretro-$VERSION-symbols.zip\`. Not a stable API before 1.0."
           } >>notes.md
           cat notes.md
 
