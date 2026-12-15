@@ -2166,7 +2166,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rgss"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "ring"
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "rmarshal"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "rustc-hash"
@@ -2478,7 +2478,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "susanoo-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chardetng",
  "cpal",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-audio"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rustysynth",
  "symphonia",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rgss",
  "rmarshal",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-font"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "thiserror 2.0.21",
@@ -2538,18 +2538,18 @@ dependencies = [
 
 [[package]]
 name = "susanoo-guest"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "susanoo-app",
 ]
 
 [[package]]
 name = "susanoo-input"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "susanoo-libretro"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -2562,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-movie"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ogg",
  "symphonia-codec-vorbis",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-render"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "image",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-ruby"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "libc",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "susanoo-scene"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "symphonia"

@@ -11,7 +11,7 @@ handhelds.
 [![CI](https://github.com/urioTV/susanoo/actions/workflows/ci.yml/badge.svg)](https://github.com/urioTV/susanoo/actions/workflows/ci.yml)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platform: Android 9+](https://img.shields.io/badge/platform-Android%209%2B-3ddc84.svg)
-![Status: 0.1.1, pre-release](https://img.shields.io/badge/status-0.1.1%20pre--release-orange.svg)
+![Status: 0.2.0, pre-release](https://img.shields.io/badge/status-0.2.0%20pre--release-orange.svg)
 
 <img src="docs/screenshots/library.png" alt="The library: a shelf of game cases with the focused game's cover blurred behind it" width="820">
 
@@ -65,7 +65,7 @@ back.
 
 ## Status
 
-Susanoo **0.1** is the first public release series. It is a pre-release: the engine
+Susanoo **0.2** is the current public pre-release series: the engine
 runs real games (Infinite Fusion is the reference game: title, loading a save,
 the overworld and battles), but there is no store listing and no promise of
 compatibility beyond what is tested. Known gaps:

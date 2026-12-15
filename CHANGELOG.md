@@ -5,21 +5,51 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0 a minor version may break
 anything.
 
-## [Unreleased]
+## [0.2.0]
+
+### Added
+
+- **A libretro core** (`libsusanoo_libretro.so`, arm64-v8a and x86_64;
+  `docs/libretro.md`): Susanoo as an RPG Maker XP, VX and VX Ace core for host
+  applications. The native runtime embeds CRuby 3.1 and the Rust engine
+  statically, opens a game on its own thread, installs the frame sink before the
+  engine starts, and takes the frontend's preload script
+  (`susanoo_libretro_set_preload`) and data root
+  (`susanoo_libretro_set_data_dir`). Fast-forward (`susanoo_libretro_fast`) and
+  the audio top-up (`susanoo_libretro_audio_more`) are exported as well, and the
+  picture's geometry is reported to the frontend. The WASI guest stays available
+  as an optional, unsupported `RUNTIME=wasm` build — the only one with
+  `retro_serialize`/`retro_unserialize`; the native runtime reports
+  `retro_serialize_size` 0.
+- **The companion channel** (`crates/susanoo-app/include/susanoo_companion.h`):
+  a typed, versioned channel between a host application's Ruby preload and the
+  engine. Snapshots are JSON with the menu incarnation they describe (battle,
+  battler, menu and its token), read atomically by the host, and picks are
+  typed (`action`, `fight`, `switch`, `back`) against the context the channel
+  showed. Requests let the host ask the game to run its own routine — save,
+  heal, open the PC, fly, flash, repel, bike, rod, wild encounters — through a
+  bounded request queue (`susanoo_companion_request` /
+  `susanoo_companion_request_result`), with the game's answer code: accepted,
+  not now, unsupported, failed, or expired. Any code from 1 to 1023 is carried,
+  so a host can add field actions without a new Susanoo release.
+- **Stock RGSS saves follow the host's data directory**: with a data directory
+  named by the host, the game's own saves are routed there (a dedicated
+  `susanoo/saves` folder inside a game's folder is accepted as an explicit
+  portable save home in the native runtime; every other folder inside a game is
+  still refused).
+- PokeDaisy fixture: a synthetic RGSS1 game under `tests/pokedaisy/` covering
+  the field, menu, a battle driven by companion picks, save and reload, and the
+  field actions, with an opt-in battle soak that counts resolved battles in the
+  game's own log.
 
 ### Changed
 
 - The libretro core (`libsusanoo_libretro.so`) runs games in the **native
-  engine** — CRuby 3.1 and the Rust renderer in its own process — by default
-  again: `RUNTIME=native`, the native thread, the frame gate, the data
-  directory, the trusted preload and the companion channel as before. The WASI
-  guest is now the optional, unsupported `RUNTIME=wasm` build, and it is the
-  only one with `retro_serialize`/`retro_unserialize`; the native runtime
-  reports `retro_serialize_size` 0. Fast-forward
-  (`susanoo_libretro_fast`), the audio top-up
-  (`susanoo_libretro_audio_more`), `retro_reset` and the picture's geometry work
-  in both. `crates/susanoo-libretro/Cargo.toml` gains `native-runtime` (default)
-  and keeps `wasm-runtime` optional.
+  engine** — CRuby 3.1 and the Rust renderer in its own process — by default:
+  `RUNTIME=native`, the native thread, the frame gate, the data directory, the
+  trusted preload and the companion channel. The WASI guest is the optional,
+  unsupported `RUNTIME=wasm` build. `crates/susanoo-libretro/Cargo.toml` gains
+  `native-runtime` (default) and keeps `wasm-runtime` optional.
 - The engine settings writer is `susanoo::engine_config::EngineConfig`,
   reachable without the `wasm-host` feature, so both runtimes write the same
   file.
@@ -30,6 +60,12 @@ anything.
 
 ### Fixed
 
+- `Font#color=` and `Font#out_color=` no longer break the native font's colour
+  lifetime: they copied the channels and replaced the Ruby object that owns the
+  colour the font reads, so after a GC collection the font read freed memory
+  and the process crashed (`SIGSEGV` in the garbage collector, seen in long
+  PokeDaisy sessions). The setter now keeps the original object — the channels
+  still apply — and a VM test pins it across a collection.
 - The libretro core's save directory follows the runtime's real rules: a save
   directory that is the game's folder or inside it is refused in both runtimes,
   and one that is a *parent* of the game is refused only in the WASM runtime,
@@ -44,6 +80,16 @@ anything.
   thread that could not be stopped is still alive. The directory a frontend
   names with `susanoo_libretro_set_data_dir` survives an unload, so a second
   game in a `wasm-runtime` process keeps it.
+- `System.data_directory` ends with the path separator games concatenate onto.
+- The WASI guest (`RUNTIME=wasm`) no longer leaks a VM tag's jump buffer when an
+  exception handler pops it: every `break`, `throw` or exception out of a block
+  leaked about 24 KiB of guest heap (Infinite Fusion's map leaked about 250 KiB
+  a frame, ending in out-of-memory errors or traps on the Thor). A regression
+  probe grew 812 MB over 600 frames before the fix and 0 after it.
+- The path cache never caches or trusts a listing without files, and the
+  renderer opens its offscreen device before `Bitmap.max_size` is read.
+- Large Essentials games that rescue inside a fiber and keep a deep stack run
+  again.
 
 ## [0.1.1]
 
@@ -93,5 +139,6 @@ repository; that history is not published (see `docs/history.md`).
 - Android only; there is no desktop application.
 - See *Status* in `README.md`.
 
+[0.2.0]: https://github.com/urioTV/susanoo/releases/tag/v0.2.0
 [0.1.1]: https://github.com/urioTV/susanoo/releases/tag/v0.1.1
 [0.1.0]: https://github.com/urioTV/susanoo/releases/tag/v0.1.0
